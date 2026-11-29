@@ -3,6 +3,16 @@
 import { useMemo, useState } from 'react';
 import type { Trade, FundRecord } from '@/lib/schema';
 import { todayStr, daysAgoStr } from '@/lib/date';
+import {
+  calcAccountDrawdown,
+  calcAttribution,
+  calcDailyPnlMap,
+  calcEquitySeries,
+  calcSummaryStats,
+  calcTradingDrawdown,
+  type EquitySeries,
+  type MaxDrawdown,
+} from '@/lib/analytics';
 
 export interface PeriodStat {
   count: number;
@@ -10,19 +20,8 @@ export interface PeriodStat {
   winRate: number;
 }
 
-export interface ChartData {
-  points: { date: string; fullDate: string; balance: number }[];
-  totalDep: number;
-  totalWit: number;
-  totalPL: number;
-  returnRate: string;
-}
-
-/** 最大回撤：percent 为负数（用于展示 -12.3%），amount 为正的回撤金额 */
-export interface MaxDrawdown {
-  percent: number;
-  amount: number;
-}
+export type ChartData = EquitySeries;
+export type { MaxDrawdown };
 
 export type StreakType = 'win' | 'loss' | 'none';
 
@@ -33,7 +32,7 @@ export interface StreakStats {
   maxLoss: number;
 }
 
-/** 统计全部派生自 trades / fundRecords，全部单次遍历 */
+/** 统计全部派生自 trades / fundRecords */
 export function useTradeStats(trades: Trade[], fundRecords: FundRecord[]) {
   const [periodSelections, setPeriodSelections] = useState<number[]>([0, 2, 6, 29]);
   const [filterStartDate, setFilterStartDate] = useState('');
@@ -53,57 +52,16 @@ export function useTradeStats(trades: Trade[], fundRecords: FundRecord[]) {
     });
   }, [trades, filterStartDate, filterEndDate, dateRangeInvalid]);
 
-  // 胜率口径：只统计已平仓交易。持有中的单子 profitLoss=0，
-  // 计入分母会稀释胜率、虚增笔数，属于误导性统计。
-  const filteredStats = useMemo(() => {
-    let tradeCount = 0;
-    let winTotal = 0;
-    let winCount = 0;
-    let lossTotal = 0;
-    let lossCount = 0;
-    for (const t of filteredTrades) {
-      if (!t.isClosed) continue;
-      const pl = Number(t.profitLoss) || 0;
-      tradeCount++;
-      if (pl > 0) {
-        winTotal += pl;
-        winCount++;
-      } else if (pl < 0) {
-        lossTotal += pl;
-        lossCount++;
-      }
-    }
-    const total = winTotal + lossTotal;
+  const filteredStats = useMemo(() => calcSummaryStats(filteredTrades), [filteredTrades]);
 
-    // 盈亏比 = 平均每笔盈利 / 平均每笔亏损（绝对值）。
-    // 无亏损笔数时为 Infinity（renderValue 会渲染为 '-'）；无盈亏数据时为 NaN，同样渲染 '-'。
-    const avgWin = winCount > 0 ? winTotal / winCount : 0;
-    const avgLoss = lossCount > 0 ? Math.abs(lossTotal) / lossCount : 0;
-    const profitRatio =
-      avgLoss > 0 ? avgWin / avgLoss : winCount > 0 ? Number.POSITIVE_INFINITY : Number.NaN;
+  const attribution = useMemo(() => calcAttribution(filteredTrades), [filteredTrades]);
 
-    // 盈利因子 = 总盈利 / 总亏损（备用口径，当前未展示）
-    const profitFactor = lossTotal < 0 ? winTotal / Math.abs(lossTotal) : Number.NaN;
+  const dailyPnlMap = useMemo(() => calcDailyPnlMap(trades), [trades]);
 
-    // 期望值 = 胜率×平均盈利 − 亏损率×平均亏损（数学上等价于 净盈亏/笔数，
-    // 用胜率与均值展开更能反映系统特性）。无交易时为 NaN → 渲染 '-'。
-    const winRate = tradeCount > 0 ? winCount / tradeCount : 0;
-    const lossRate = tradeCount > 0 ? lossCount / tradeCount : 0;
-    const expectancy = tradeCount > 0 ? winRate * avgWin - lossRate * avgLoss : Number.NaN;
-
-    return {
-      tradeCount,
-      winTotal,
-      winCount,
-      lossTotal,
-      lossCount,
-      total,
-      winRate: tradeCount > 0 ? Math.round((winCount / tradeCount) * 100) : 0,
-      profitRatio,
-      profitFactor,
-      expectancy,
-    };
-  }, [filteredTrades]);
+  const openTradesCount = useMemo(
+    () => trades.reduce((acc, t) => acc + (t.isClosed ? 0 : 1), 0),
+    [trades]
+  );
 
   const periodStats = useMemo<PeriodStat[]>(
     () =>
@@ -127,8 +85,9 @@ export function useTradeStats(trades: Trade[], fundRecords: FundRecord[]) {
     [trades, periodSelections]
   );
 
+  /** 所有写有复盘备注的交易（不再局限于「其他」平仓原因） */
   const otherReasonTrades = useMemo(
-    () => trades.filter((t) => t.closeReason === 'other' && t.remark).slice(0, 15),
+    () => trades.filter((t) => t.remark.trim() !== '').slice(0, 20),
     [trades]
   );
 
@@ -143,79 +102,20 @@ export function useTradeStats(trades: Trade[], fundRecords: FundRecord[]) {
     return { totalDeposit: deposit, totalWithdraw: withdraw };
   }, [fundRecords]);
 
-  const chartData = useMemo<ChartData | null>(() => {
-    if (trades.length === 0 && fundRecords.length === 0) return null;
+  const chartData = useMemo<ChartData | null>(
+    () => calcEquitySeries(trades, fundRecords),
+    [trades, fundRecords]
+  );
 
-    const dayMap = new Map<string, { dep: number; wit: number; pl: number }>();
-    const getOrCreate = (d: string) => {
-      let v = dayMap.get(d);
-      if (!v) {
-        v = { dep: 0, wit: 0, pl: 0 };
-        dayMap.set(d, v);
-      }
-      return v;
-    };
+  const maxDrawdown = useMemo<MaxDrawdown>(
+    () => (chartData ? calcAccountDrawdown(chartData.points) : { percent: 0, amount: 0 }),
+    [chartData]
+  );
 
-    for (const r of fundRecords) {
-      const acc = getOrCreate(r.date);
-      if (r.type === 'deposit') acc.dep += Number(r.amount) || 0;
-      else acc.wit += Number(r.amount) || 0;
-    }
-    for (const t of trades) {
-      getOrCreate(t.date).pl += Number(t.profitLoss) || 0;
-    }
-
-    const sortedDates = Array.from(dayMap.keys()).sort();
-    let cumDep = 0;
-    let cumWit = 0;
-    let cumPL = 0;
-    const points = sortedDates.map((date) => {
-      const { dep, wit, pl } = dayMap.get(date)!;
-      cumDep += dep;
-      cumWit += wit;
-      cumPL += pl;
-      return { date: date.slice(5), fullDate: date, balance: cumDep - cumWit + cumPL };
-    });
-
-    // 收益率口径：以期末净投入（入金-出金）为分母；若本金已全部撤出则退回累计入金。
-    // 这是不考虑现金流发生时间的简单口径，多期大额出入金时仍会失真，精确口径应改用 TWR。
-    const netDep = cumDep - cumWit;
-    const base = netDep > 0 ? netDep : cumDep;
-    const returnRate = base > 0 ? ((cumPL / base) * 100).toFixed(2) : '0.00';
-
-    return { points, totalDep: cumDep, totalWit: cumWit, totalPL: cumPL, returnRate };
-  }, [trades, fundRecords]);
-
-  /**
-   * 最大回撤（按资金曲线）：遍历逐日余额，取「历史峰值 − 当前值」的最大跌幅，
-   * 比率以**当时的峰值**为分母（标准定义），而不是全局峰值。
-   * 资金曲线 ≤ 0 时不计回撤（负值下比率无意义）。
-   * 注意：出金会拉低资金曲线，可能被计为回撤，这是本口径的已知特性。
-   */
-  const maxDrawdown = useMemo<MaxDrawdown>(() => {
-    if (!chartData || chartData.points.length === 0) {
-      return { percent: 0, amount: 0 };
-    }
-
-    let peak = Number.NEGATIVE_INFINITY;
-    let worstPercent = 0;
-    let worstAmount = 0;
-
-    for (const p of chartData.points) {
-      if (p.balance > peak) peak = p.balance;
-      if (peak <= 0) continue;
-      const drop = peak - p.balance;
-      if (drop <= 0) continue;
-      const percent = (drop / peak) * 100;
-      if (percent > worstPercent) {
-        worstPercent = percent;
-        worstAmount = drop;
-      }
-    }
-
-    // percent 取负号用于展示（-12.3% 表示回撤），amount 为正数
-    return { percent: -worstPercent, amount: worstAmount };
-  }, [chartData]);
+  const tradingDrawdown = useMemo<MaxDrawdown>(
+    () => (chartData ? calcTradingDrawdown(chartData.points) : { percent: 0, amount: 0 }),
+    [chartData]
+  );
 
   /**
    * 连胜 / 连亏（按开仓时间升序，只统计已平仓）。
@@ -266,12 +166,16 @@ export function useTradeStats(trades: Trade[], fundRecords: FundRecord[]) {
     dateRangeInvalid,
     filteredTrades,
     filteredStats,
+    attribution,
+    dailyPnlMap,
+    openTradesCount,
     periodStats,
     otherReasonTrades,
     totalDeposit,
     totalWithdraw,
     chartData,
     maxDrawdown,
+    tradingDrawdown,
     streaks,
   };
 }

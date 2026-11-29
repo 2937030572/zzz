@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
@@ -25,7 +25,8 @@ import {
 } from '@/components/ui/select';
 import type { CloseReason, VolumeTrend, BollContraction, BollWidth, Pattern } from '@/lib/schema';
 import { POSITION_OPTIONS } from '@/lib/tradeLevel';
-import { NO_DIRECTION, type QuickKind } from '@/lib/quickOptions';
+import { NO_DIRECTION } from '@/lib/quickOptions';
+import type { QuickDialogTab } from '@/components/QuickOptionsDialog';
 import type { DisciplineTag, Emotion } from '@/lib/review';
 import { fmt, getLevelColor } from '@/lib/format';
 import { formatTradeDateTime, splitDateTimeLocal } from '@/lib/date';
@@ -49,7 +50,9 @@ interface Props {
   symbols: string[];
   /** 用户自定义的交易方向 */
   directions: string[];
-  onManageQuickOptions: (kind: QuickKind) => void;
+  /** 用户自定义的常用策略模板 */
+  strategies: string[];
+  onManageQuickOptions: (tab: QuickDialogTab) => void;
 }
 
 const VOLUME_OPTIONS: { value: VolumeTrend; label: string }[] = [
@@ -110,12 +113,13 @@ export function TradeDialog({
   onRequestEdit,
   symbols,
   directions,
+  strategies,
   onManageQuickOptions,
 }: Props) {
-  const { values, set, openAmount, level } = form;
+  const { values, set, setGrader, openAmount, rMultiple, level } = form;
   const readOnly = mode === 'view';
   const isCreate = mode === 'create';
-  const [advancedOpen, setAdvancedOpen] = useState(!isCreate);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(!isCreate || readOnly);
 
   // 编辑历史记录时，若其方向不在当前快捷项里，临时补进下拉，避免显示成空白
@@ -246,102 +250,145 @@ export function TradeDialog({
             </div>
           </div>
 
-          {isCreate ? (
-            <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen} className="rounded-lg border border-border bg-muted/30">
-              <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-2.5 text-sm font-medium">
-                策略分级（可选）
-                <ChevronDown className={cn('h-4 w-4 text-muted-foreground transition-transform', advancedOpen && 'rotate-180')} />
-              </CollapsibleTrigger>
-              <CollapsibleContent className="space-y-3 border-t border-border p-3">
-              <Label>交易分级</Label>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <Select
-                  value={values.volumeTrend}
-                  onValueChange={(v) => set('volumeTrend', v as VolumeTrend)}
-                >
-                  <SelectTrigger className="h-8 text-sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {VOLUME_OPTIONS.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <Select
-                  value={values.bollContraction}
-                  onValueChange={(v) => set('bollContraction', v as BollContraction)}
-                >
-                  <SelectTrigger className="h-8 text-sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {CONTRACTION_OPTIONS.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <Select
-                  value={values.bollWidth}
-                  onValueChange={(v) => set('bollWidth', v as BollWidth)}
-                >
-                  <SelectTrigger className="h-8 text-sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {WIDTH_OPTIONS.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <Select value={values.pattern} onValueChange={(v) => set('pattern', v as Pattern)}>
-                  <SelectTrigger className="h-8 text-sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PATTERN_OPTIONS.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="flex items-baseline gap-2 border-t border-border pt-2">
-                <span className={`text-xl font-medium ${getLevelColor(level.level)}`}>
-                  {level.level}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {level.description} · {level.suggestion}
-                </span>
-              </div>
-              </CollapsibleContent>
-            </Collapsible>
-          ) : (
-            <div className="space-y-2">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
               <Label htmlFor="trade-strategy">入场策略</Label>
-              {readOnly ? (
-                <ReadValue value={values.strategy} />
-              ) : (
+              {!readOnly && (
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  onClick={() => onManageQuickOptions('strategies')}
+                >
+                  管理模板
+                </button>
+              )}
+            </div>
+            {readOnly ? (
+              <ReadValue value={values.strategy} />
+            ) : (
+              <>
                 <Input
                   id="trade-strategy"
-                  placeholder="例如 A-/底背离/4h+收缩/未粘合"
+                  placeholder="例如 A-/底背离/4h+收缩/未粘合，或自定义策略"
                   value={values.strategy}
                   onChange={(e) => set('strategy', e.target.value)}
                 />
-              )}
-            </div>
-          )}
+                {strategies.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {strategies.map((item) => (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => set('strategy', item)}
+                        className={cn(
+                          'rounded-full border px-2.5 py-1 text-xs transition-colors',
+                          values.strategy === item
+                            ? 'border-foreground/40 bg-foreground/5 text-foreground'
+                            : 'border-border text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        {item}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {isCreate && (
+              <Collapsible
+                open={advancedOpen}
+                onOpenChange={setAdvancedOpen}
+                className="rounded-lg border border-border bg-muted/30"
+              >
+                <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground">
+                  使用策略分级生成器（自动填入）
+                  <ChevronDown
+                    className={cn(
+                      'h-4 w-4 text-muted-foreground transition-transform',
+                      advancedOpen && 'rotate-180'
+                    )}
+                  />
+                </CollapsibleTrigger>
+                <CollapsibleContent className="space-y-3 border-t border-border p-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <Select
+                      value={values.volumeTrend}
+                      onValueChange={(v) => setGrader({ volumeTrend: v as VolumeTrend })}
+                    >
+                      <SelectTrigger className="h-8 text-sm">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {VOLUME_OPTIONS.map((o) => (
+                          <SelectItem key={o.value} value={o.value}>
+                            {o.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    <Select
+                      value={values.bollContraction}
+                      onValueChange={(v) => setGrader({ bollContraction: v as BollContraction })}
+                    >
+                      <SelectTrigger className="h-8 text-sm">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {CONTRACTION_OPTIONS.map((o) => (
+                          <SelectItem key={o.value} value={o.value}>
+                            {o.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    <Select
+                      value={values.bollWidth}
+                      onValueChange={(v) => setGrader({ bollWidth: v as BollWidth })}
+                    >
+                      <SelectTrigger className="h-8 text-sm">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {WIDTH_OPTIONS.map((o) => (
+                          <SelectItem key={o.value} value={o.value}>
+                            {o.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    <Select
+                      value={values.pattern}
+                      onValueChange={(v) => setGrader({ pattern: v as Pattern })}
+                    >
+                      <SelectTrigger className="h-8 text-sm">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PATTERN_OPTIONS.map((o) => (
+                          <SelectItem key={o.value} value={o.value}>
+                            {o.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="flex items-baseline gap-2 border-t border-border pt-2">
+                    <span className={`text-xl font-medium ${getLevelColor(level.level)}`}>
+                      {level.level}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {level.description} · {level.suggestion}
+                    </span>
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+          </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-2">
@@ -385,6 +432,47 @@ export function TradeDialog({
                   />
                   <p className="text-xs text-muted-foreground">留空时按当前余额与仓位估算</p>
                 </>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="trade-planned-risk">计划止损 1R ($)</Label>
+              {readOnly ? (
+                <ReadValue
+                  value={Number(values.plannedRisk) > 0 ? fmt(values.plannedRisk) : ''}
+                />
+              ) : (
+                <Input
+                  id="trade-planned-risk"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  placeholder="可选，如 20"
+                  value={values.plannedRisk}
+                  onChange={(e) => set('plannedRisk', e.target.value)}
+                  className="num"
+                />
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="trade-fee">手续费 ($)</Label>
+              {readOnly ? (
+                <ReadValue value={Number(values.fee) > 0 ? fmt(values.fee) : ''} />
+              ) : (
+                <Input
+                  id="trade-fee"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  placeholder="可选，用于成本统计"
+                  value={values.fee}
+                  onChange={(e) => set('fee', e.target.value)}
+                  className="num"
+                />
               )}
             </div>
           </div>
@@ -433,31 +521,25 @@ export function TradeDialog({
                 )}
               </div>
 
-              {(values.closeReason === 'other' || readOnly) && (
-                <div className="space-y-2">
-                  <Label htmlFor="trade-remark">备注</Label>
-                  {readOnly ? (
-                    <div className="whitespace-pre-wrap break-words text-sm">
-                      {values.remark.trim() ? (
-                        values.remark
-                      ) : (
-                        <span className="text-muted-foreground">未填写</span>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="trade-pl">盈亏金额</Label>
+                  {rMultiple !== null && (
+                    <span
+                      className={cn(
+                        'num rounded border px-1.5 py-0.5 text-xs font-medium',
+                        rMultiple > 0
+                          ? 'border-up/30 bg-up/10 text-up'
+                          : rMultiple < 0
+                            ? 'border-down/30 bg-down/10 text-down'
+                            : 'border-border text-muted-foreground'
                       )}
-                    </div>
-                  ) : (
-                    <Textarea
-                      id="trade-remark"
-                      placeholder="写下这次的问题或经验"
-                      value={values.remark}
-                      onChange={(e) => set('remark', e.target.value)}
-                      rows={3}
-                    />
+                    >
+                      {rMultiple >= 0 ? '+' : ''}
+                      {rMultiple.toFixed(2)}R
+                    </span>
                   )}
                 </div>
-              )}
-
-              <div className="space-y-2">
-                <Label htmlFor="trade-pl">盈亏金额</Label>
                 {readOnly ? (
                   <div className="num text-sm">{fmt(values.profitLoss)}</div>
                 ) : (
@@ -475,6 +557,54 @@ export function TradeDialog({
               </div>
             </div>
           )}
+
+          <div className="space-y-2">
+            <Label htmlFor="trade-chart-url">图表 / 截图链接（可选）</Label>
+            {readOnly ? (
+              values.chartUrl.trim() ? (
+                <a
+                  href={values.chartUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-sm text-foreground underline underline-offset-4 hover:opacity-80"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  打开复盘图表
+                </a>
+              ) : (
+                <ReadValue value="" />
+              )
+            ) : (
+              <Input
+                id="trade-chart-url"
+                type="url"
+                placeholder="https://www.tradingview.com/x/..."
+                value={values.chartUrl}
+                onChange={(e) => set('chartUrl', e.target.value)}
+              />
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="trade-remark">交易笔记 / 备注</Label>
+            {readOnly ? (
+              <div className="whitespace-pre-wrap break-words text-sm">
+                {values.remark.trim() ? (
+                  values.remark
+                ) : (
+                  <span className="text-muted-foreground">未填写</span>
+                )}
+              </div>
+            ) : (
+              <Textarea
+                id="trade-remark"
+                placeholder="记录入场依据、止损逻辑、平仓原因或这次的教训"
+                value={values.remark}
+                onChange={(e) => set('remark', e.target.value)}
+                rows={3}
+              />
+            )}
+          </div>
 
           <Collapsible open={reviewOpen} onOpenChange={setReviewOpen} className="rounded-lg border border-border">
             <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-2.5 text-sm font-medium">

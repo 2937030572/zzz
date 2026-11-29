@@ -36,6 +36,10 @@ export interface TradeFormValues {
   executionScore: number;
   disciplineTags: DisciplineTag[];
   emotion: Emotion;
+  // ── 风控与图表 ──
+  plannedRisk: string;
+  fee: string;
+  chartUrl: string;
 }
 
 function initialValues(): TradeFormValues {
@@ -57,6 +61,9 @@ function initialValues(): TradeFormValues {
     executionScore: 0,
     disciplineTags: [],
     emotion: '',
+    plannedRisk: '',
+    fee: '',
+    chartUrl: '',
   };
 }
 
@@ -76,40 +83,53 @@ export function useTradeForm(balance: number) {
     []
   );
 
-  /** 用已有交易填充表单（编辑场景） */
-  const load = useCallback((trade: {
-    symbol: string;
-    direction?: string;
-    strategy: string;
-    position: number;
-    openAmount?: number;
-    date: string;
-    openTime: string;
-    closeReason: CloseReason;
-    remark?: string;
-    profitLoss: number;
-    isClosed: boolean;
-    executionScore?: number;
-    disciplineTags?: string[];
-    emotion?: string;
-  }) => {
-    setValues((prev) => ({
-      ...prev,
-      symbol: trade.symbol,
-      direction: trade.direction ?? '',
-      strategy: trade.strategy,
-      position: trade.position as PositionType,
-      openAmount: trade.openAmount != null ? String(trade.openAmount) : '',
-      openDateTime: combineDateTime(trade.date, trade.openTime),
-      closeReason: trade.closeReason,
-      remark: trade.remark ?? '',
-      profitLoss: String(trade.profitLoss ?? 0),
-      isClosed: trade.isClosed,
-      executionScore: clampExecutionScore(trade.executionScore),
-      disciplineTags: parseDisciplineTags(trade.disciplineTags),
-      emotion: parseEmotion(trade.emotion),
-    }));
-  }, []);
+  /** 用已有交易填充表单（编辑/查看/快捷平仓场景） */
+  const load = useCallback(
+    (
+      trade: {
+        symbol: string;
+        direction?: string;
+        strategy: string;
+        position: number;
+        openAmount?: number;
+        date: string;
+        openTime: string;
+        closeReason: CloseReason;
+        remark?: string;
+        profitLoss: number;
+        isClosed: boolean;
+        executionScore?: number;
+        disciplineTags?: string[];
+        emotion?: string;
+        plannedRisk?: number;
+        fee?: number;
+        chartUrl?: string;
+      },
+      opts?: { quickClose?: boolean }
+    ) => {
+      const quickClose = Boolean(opts?.quickClose);
+      setValues((prev) => ({
+        ...prev,
+        symbol: trade.symbol,
+        direction: trade.direction ?? '',
+        strategy: trade.strategy,
+        position: trade.position as PositionType,
+        openAmount: trade.openAmount != null ? String(trade.openAmount) : '',
+        openDateTime: combineDateTime(trade.date, trade.openTime),
+        closeReason: quickClose && trade.closeReason === 'pending' ? 'profit' : trade.closeReason,
+        remark: trade.remark ?? '',
+        profitLoss: quickClose ? '' : String(trade.profitLoss ?? 0),
+        isClosed: quickClose ? true : trade.isClosed,
+        executionScore: clampExecutionScore(trade.executionScore),
+        disciplineTags: parseDisciplineTags(trade.disciplineTags),
+        emotion: parseEmotion(trade.emotion),
+        plannedRisk: trade.plannedRisk && trade.plannedRisk > 0 ? String(trade.plannedRisk) : '',
+        fee: trade.fee && trade.fee > 0 ? String(trade.fee) : '',
+        chartUrl: trade.chartUrl ?? '',
+      }));
+    },
+    []
+  );
 
   const suggestedOpenAmount = useMemo(
     () => (Number(balance) * values.position) / 100,
@@ -117,9 +137,20 @@ export function useTradeForm(balance: number) {
   );
 
   const enteredOpenAmount = Number(values.openAmount);
-  const openAmount = values.openAmount.trim() !== '' && Number.isFinite(enteredOpenAmount) && enteredOpenAmount >= 0
-    ? enteredOpenAmount
-    : suggestedOpenAmount;
+  const openAmount =
+    values.openAmount.trim() !== '' &&
+    Number.isFinite(enteredOpenAmount) &&
+    enteredOpenAmount >= 0
+      ? enteredOpenAmount
+      : suggestedOpenAmount;
+
+  const rMultiple = useMemo(() => {
+    if (!values.isClosed || !values.profitLoss.trim()) return null;
+    const risk = Number(values.plannedRisk);
+    const pl = Number(values.profitLoss);
+    if (!Number.isFinite(risk) || risk <= 0 || !Number.isFinite(pl)) return null;
+    return pl / risk;
+  }, [values.isClosed, values.plannedRisk, values.profitLoss]);
 
   const level = useMemo(
     () =>
@@ -127,30 +158,45 @@ export function useTradeForm(balance: number) {
     [values.volumeTrend, values.bollContraction, values.bollWidth, values.pattern]
   );
 
-  /**
-   * mode=create 时策略由分级系统生成；mode=edit 时沿用用户手写的策略文本。
-   * 日期时间通过字符串切分，不做 Date 转换，避免时区偏移。
-   */
+  /** 根据分级器四项状态生成策略文本，并同步回 strategy 输入框 */
+  const setGrader = useCallback(
+    (
+      patch: Partial<
+        Pick<TradeFormValues, 'volumeTrend' | 'bollContraction' | 'bollWidth' | 'pattern'>
+      >
+    ) => {
+      setValues((prev) => {
+        const next = { ...prev, ...patch };
+        return {
+          ...next,
+          strategy: buildStrategyText(
+            next.volumeTrend,
+            next.bollContraction,
+            next.bollWidth,
+            next.pattern
+          ),
+        };
+      });
+    },
+    []
+  );
+
   const buildPayload = useCallback(
-    (mode: 'create' | 'edit', accountId: number): CreateTradeInput => {
+    (_mode: 'create' | 'edit', accountId: number): CreateTradeInput => {
       const { date, time } = splitDateTimeLocal(values.openDateTime);
       const pl = Number(values.profitLoss);
-      const strategyText = buildStrategyText(
-        values.volumeTrend,
-        values.bollContraction,
-        values.bollWidth,
-        values.pattern
-      );
+      const risk = Number(values.plannedRisk);
+      const fee = Number(values.fee);
 
       return {
         symbol: values.symbol.trim(),
         direction: values.direction.trim(),
-        strategy: mode === 'create' ? strategyText : values.strategy.trim(),
+        strategy: values.strategy.trim(),
         position: values.position,
         openAmount,
         openTime: time,
         closeReason: values.isClosed ? values.closeReason : 'pending',
-        remark: values.isClosed && values.closeReason === 'other' ? values.remark.trim() : undefined,
+        remark: values.remark.trim(),
         profitLoss: values.isClosed && Number.isFinite(pl) ? pl : 0,
         date,
         isClosed: values.isClosed,
@@ -158,10 +204,24 @@ export function useTradeForm(balance: number) {
         executionScore: clampExecutionScore(values.executionScore),
         disciplineTags: parseDisciplineTags(values.disciplineTags),
         emotion: parseEmotion(values.emotion),
+        plannedRisk: values.plannedRisk.trim() !== '' && Number.isFinite(risk) && risk >= 0 ? risk : 0,
+        fee: values.fee.trim() !== '' && Number.isFinite(fee) && fee >= 0 ? fee : 0,
+        chartUrl: values.chartUrl.trim(),
       };
     },
     [values, openAmount]
   );
 
-  return { values, set, reset, load, openAmount, suggestedOpenAmount, level, buildPayload };
+  return {
+    values,
+    set,
+    setGrader,
+    reset,
+    load,
+    openAmount,
+    suggestedOpenAmount,
+    rMultiple,
+    level,
+    buildPayload,
+  };
 }

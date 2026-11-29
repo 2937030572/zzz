@@ -83,3 +83,26 @@ export function buildStrategyText(
 }
 
 export const POSITION_OPTIONS = Array.from({ length: 10 }, (_, i) => (i + 1) * 5);
+
+export const TRADE_LEVELS = ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C'] as const;
+export type TradeLevelCode = (typeof TRADE_LEVELS)[number];
+
+/** 长前缀优先，防止 "A" 在 "A-" 之前被误匹配 */
+const MATCH_ORDER: TradeLevelCode[] = ['A+', 'A-', 'B+', 'B-', 'A', 'B', 'C'];
+
+/**
+ * 从策略文本中提取分级前缀。
+ * 兼容新格式（"A-/底背离/..."）、历史格式（"A-级 - ..."、"B"），未命中返回 null。
+ */
+export function parseStrategyLevel(strategy: string): TradeLevelCode | null {
+  const s = strategy.trim().toUpperCase();
+  if (!s) return null;
+  for (const lvl of MATCH_ORDER) {
+    if (!s.startsWith(lvl)) continue;
+    const next = s.slice(lvl.length, lvl.length + 1);
+    if (next === '' || next === '/' || next === '级' || next === ' ' || next === '-') {
+      return lvl;
+    }
+  }
+  return null;
+}

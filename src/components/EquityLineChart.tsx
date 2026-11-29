@@ -1,18 +1,39 @@
 'use client';
 
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { fmt, fmtTick } from '@/lib/format';
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ReferenceLine,
+  ResponsiveContainer,
+} from 'recharts';
+import { fmt, fmtSigned, fmtTick } from '@/lib/format';
 import type { ChartData } from '@/hooks/useTradeStats';
+
+export type EquityChartMode = 'pnl' | 'balance';
 
 /**
  * 图表单独成文件，由 EquityChart 在展开时动态加载。
  * recharts 体积较大，而走势图默认折叠，不应进入首屏 bundle。
  */
-export default function EquityLineChart({ points }: { points: ChartData['points'] }) {
+export default function EquityLineChart({
+  points,
+  mode = 'pnl',
+}: {
+  points: ChartData['points'];
+  mode?: EquityChartMode;
+}) {
+  const isPnl = mode === 'pnl';
+  const dataKey = isPnl ? 'cumulativePL' : 'balance';
+  const seriesName = isPnl ? '累计交易盈亏' : '账户余额';
+
   return (
     <div className="text-muted-foreground h-64 w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={points} margin={{ top: 4, right: 8, bottom: 0, left: -8 }}>
+        <LineChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
           <CartesianGrid stroke="currentColor" strokeDasharray="3 3" opacity={0.15} />
           <XAxis
             dataKey="date"
@@ -28,6 +49,7 @@ export default function EquityLineChart({ points }: { points: ChartData['points'
             tickFormatter={fmtTick}
             width={64}
           />
+          {isPnl && <ReferenceLine y={0} stroke="currentColor" strokeDasharray="4 4" opacity={0.35} />}
           <Tooltip
             contentStyle={{
               backgroundColor: 'var(--popover)',
@@ -36,16 +58,20 @@ export default function EquityLineChart({ points }: { points: ChartData['points'
               color: 'var(--popover-foreground)',
               fontSize: 13,
             }}
-            formatter={(value: unknown) => [fmt(value), '余额']}
+            labelFormatter={(_label, payload) => {
+              const p = payload?.[0]?.payload as ChartData['points'][number] | undefined;
+              return p ? `${p.fullDate}（当日 ${fmtSigned(p.dailyPL)}）` : '';
+            }}
+            formatter={(value: unknown) => [isPnl ? fmtSigned(value) : fmt(value), seriesName]}
           />
           <Line
             type="monotone"
-            dataKey="balance"
+            dataKey={dataKey}
             stroke="currentColor"
             strokeWidth={2}
             dot={false}
             activeDot={{ r: 4 }}
-            name="余额"
+            name={seriesName}
           />
         </LineChart>
       </ResponsiveContainer>

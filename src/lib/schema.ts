@@ -71,6 +71,12 @@ export const tradeSchema = z.object({
   disciplineTags: z.array(disciplineTagSchema).default([]),
   /** 情绪状态，空串表示未记录 */
   emotion: z.union([emotionSchema, z.literal('')]).default(''),
+  /** 计划止损风险（1R，USD），0 表示未填写 */
+  plannedRisk: z.number().nonnegative().default(0),
+  /** 手续费/资金费（USD），0 表示未填写 */
+  fee: z.number().nonnegative().default(0),
+  /** K 线图表或复盘截图链接 */
+  chartUrl: z.string().default(''),
 });
 export type Trade = z.infer<typeof tradeSchema>;
 
@@ -107,10 +113,13 @@ export function parseTrade(row: Record<string, unknown>): Trade {
     accountId: row.account_id != null ? Number(row.account_id) : null,
     source: String(row.source ?? 'manual'),
     isReadOnly: Boolean(row.isReadOnly ?? false),
-    // 复盘字段在旧数据里可能整列缺失，全部走宽松解析，缺列时回落到「未填写」
+    // 复盘与风控字段在旧数据里可能整列缺失，全部走宽松解析
     executionScore: clampExecutionScore(row.execution_score ?? row.executionScore),
     disciplineTags: parseDisciplineTags(row.discipline_tags ?? row.disciplineTags),
     emotion: parseEmotion(row.emotion),
+    plannedRisk: Math.max(0, num.parse(row.planned_risk ?? row.plannedRisk ?? 0)),
+    fee: Math.max(0, num.parse(row.fee ?? 0)),
+    chartUrl: String(row.chart_url ?? row.chartUrl ?? '').trim(),
   });
 }
 
@@ -168,6 +177,17 @@ const optionalAccountId = z
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_ACCOUNT_ID;
   });
 
+const chartUrlSchema = z
+  .string()
+  .trim()
+  .max(500, '图表链接不能超过 500 个字符')
+  .refine(
+    (s) => s === '' || /^https?:\/\/.+/i.test(s),
+    { message: '图表链接必须以 http:// 或 https:// 开头' }
+  )
+  .optional()
+  .default('');
+
 export const createTradeSchema = z.object({
   symbol: z.string().trim().min(1, '交易品种不能为空').max(64),
   strategy: z.string().trim().max(128).optional().default(''),
@@ -195,6 +215,10 @@ export const createTradeSchema = z.object({
     .optional()
     .default([]),
   emotion: z.union([emotionSchema, z.literal('')]).optional().default(''),
+  // ── 风控与图表 ──
+  plannedRisk: finiteNonNegative.optional().default(0),
+  fee: finiteNonNegative.optional().default(0),
+  chartUrl: chartUrlSchema,
 });
 export type CreateTradeInput = z.infer<typeof createTradeSchema>;
 

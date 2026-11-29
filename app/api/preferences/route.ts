@@ -2,18 +2,17 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getSupabase, toPublicError } from '@/lib/supabase';
 import {
+  defaultRiskGuard,
   normalizeQuickOptions,
   quickOptionsInputSchema,
+  type QuickOptionsData,
 } from '@/lib/quickOptions';
 
 /**
- * 快捷配置（快捷标的 / 交易方向）的读写。
+ * 快捷配置（快捷标的 / 交易方向 / 常用策略）与每日风控护栏的读写。
  *
- * 用户维度：httpOnly cookie `tn_uid` 中保存一个匿名、稳定的用户标识，
- * 首次访问时由服务端生成并下发。配置存在 public.user_preferences，按 uid 隔离。
- *
- * 注意：当前是「匿名 uid」而非登录态。接入 Supabase Auth 后应把 uid 换成 auth.uid()
- * 并配合 RLS，即可获得真正的多用户隔离。在此之前本表只存界面偏好，不要放敏感信息。
+ * 兼容降级：若尚未执行 005_risk_and_chart.sql（缺 strategies / risk_guard 列），
+ * 自动回退只读写 symbols / directions，确保旧库也能正常工作。
  */
 
 const UID_COOKIE = 'tn_uid';
@@ -25,12 +24,23 @@ function randomId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** 表尚未建（未执行迁移脚本）时给出可执行的提示，前端据此降级为本机存储 */
 function isUndefinedTable(error: unknown): boolean {
   const e = error as { code?: string; message?: string } | null;
   if (!e) return false;
   const text = `${e.code ?? ''} ${e.message ?? ''}`.toLowerCase();
   return text.includes('42p01') || text.includes('does not exist');
+}
+
+function isMissingColumn(error: unknown): boolean {
+  const e = error as { code?: string; message?: string; details?: string } | null;
+  if (!e) return false;
+  const text = `${e.code ?? ''} ${e.message ?? ''} ${e.details ?? ''}`.toLowerCase();
+  return (
+    text.includes('42703') ||
+    text.includes('does not exist') ||
+    text.includes('could not find') ||
+    text.includes('schema cache')
+  );
 }
 
 function notReady() {
@@ -40,16 +50,32 @@ function notReady() {
   );
 }
 
-function toPayload(row: { symbols: unknown; directions: unknown; updated_at: string }) {
-  const { value } = normalizeQuickOptions({ symbols: row.symbols, directions: row.directions });
+function toPayload(
+  row: {
+    symbols: unknown;
+    directions: unknown;
+    strategies?: unknown;
+    risk_guard?: unknown;
+    updated_at: string;
+  },
+  fallback?: QuickOptionsData
+) {
+  const { value } = normalizeQuickOptions({
+    symbols: row.symbols,
+    directions: row.directions,
+    strategies: row.strategies ?? fallback?.strategies,
+    riskGuard: row.risk_guard ?? fallback?.riskGuard,
+  });
   return {
     symbols: value.symbols,
     directions: value.directions,
+    strategies: value.strategies,
+    riskGuard: value.riskGuard,
     updatedAt: Date.parse(row.updated_at) || 0,
   };
 }
 
-async function resolveUid(created: { value: boolean }): Promise<string> {
+async function resolveUid(): Promise<string> {
   const store = await cookies();
   const existing = store.get(UID_COOKIE)?.value;
   if (existing) return existing;
@@ -63,20 +89,30 @@ async function resolveUid(created: { value: boolean }): Promise<string> {
     path: '/',
     maxAge: COOKIE_MAX_AGE,
   });
-  created.value = true;
   return uid;
 }
 
 export async function GET() {
   try {
-    const created = { value: false };
-    const uid = await resolveUid(created);
+    const uid = await resolveUid();
+    const sb = getSupabase();
 
-    const { data, error } = await getSupabase()
+    let { data, error } = await sb
       .from('user_preferences')
-      .select('symbols, directions, updated_at')
+      .select('symbols, directions, strategies, risk_guard, updated_at')
       .eq('uid', uid)
       .maybeSingle();
+
+    // 迁移 005 尚未执行时，退回只查 003 的列
+    if (error && !isUndefinedTable(error) && isMissingColumn(error)) {
+      const legacy = await sb
+        .from('user_preferences')
+        .select('symbols, directions, updated_at')
+        .eq('uid', uid)
+        .maybeSingle();
+      data = legacy.data as typeof data;
+      error = legacy.error;
+    }
 
     if (error) {
       if (isUndefinedTable(error)) return notReady();
@@ -86,14 +122,17 @@ export async function GET() {
       );
     }
 
-    // 没有记录时返回空列表 + updatedAt=0，前端据此回退到系统默认
     if (!data) {
-      return NextResponse.json({ symbols: [], directions: [], updatedAt: 0 });
+      return NextResponse.json({
+        symbols: [],
+        directions: [],
+        strategies: [],
+        riskGuard: defaultRiskGuard(),
+        updatedAt: 0,
+      });
     }
 
-    return NextResponse.json(
-      toPayload(data as { symbols: unknown; directions: unknown; updated_at: string })
-    );
+    return NextResponse.json(toPayload(data));
   } catch (error) {
     console.error('Error loading preferences:', error);
     return NextResponse.json(
@@ -110,25 +149,44 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: '请求参数不合法' }, { status: 400 });
     }
 
-    // 内容层面的脏数据在服务端再收敛一次，不信任客户端
     const { value } = normalizeQuickOptions(parsed.data);
+    const uid = await resolveUid();
+    const sb = getSupabase();
+    const nowIso = new Date().toISOString();
 
-    const created = { value: false };
-    const uid = await resolveUid(created);
-
-    const { data, error } = await getSupabase()
+    let { data, error } = await sb
       .from('user_preferences')
       .upsert(
         {
           uid,
           symbols: value.symbols,
           directions: value.directions,
-          updated_at: new Date().toISOString(),
+          strategies: value.strategies,
+          risk_guard: value.riskGuard,
+          updated_at: nowIso,
         },
         { onConflict: 'uid' }
       )
-      .select('symbols, directions, updated_at')
+      .select('symbols, directions, strategies, risk_guard, updated_at')
       .single();
+
+    if (error && !isUndefinedTable(error) && isMissingColumn(error)) {
+      const legacy = await sb
+        .from('user_preferences')
+        .upsert(
+          {
+            uid,
+            symbols: value.symbols,
+            directions: value.directions,
+            updated_at: nowIso,
+          },
+          { onConflict: 'uid' }
+        )
+        .select('symbols, directions, updated_at')
+        .single();
+      data = legacy.data as typeof data;
+      error = legacy.error;
+    }
 
     if (error) {
       if (isUndefinedTable(error)) return notReady();
@@ -138,9 +196,11 @@ export async function PUT(request: Request) {
       );
     }
 
-    return NextResponse.json(
-      toPayload(data as { symbols: unknown; directions: unknown; updated_at: string })
-    );
+    if (!data) {
+      return NextResponse.json({ ...value, updatedAt: Date.parse(nowIso) || 0 });
+    }
+
+    return NextResponse.json(toPayload(data, value));
   } catch (error) {
     console.error('Error saving preferences:', error);
     return NextResponse.json(

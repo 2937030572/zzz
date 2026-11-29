@@ -4,7 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import {
   DEFAULT_DIRECTIONS,
+  DEFAULT_STRATEGIES,
   DEFAULT_SYMBOLS,
+  defaultQuickOptions,
+  defaultRiskGuard,
   normalizeQuickOptions,
   readLocalQuickOptions,
   writeLocalQuickOptions,
@@ -20,22 +23,16 @@ export interface SaveQuickOptionsResult {
 }
 
 /**
- * 快捷配置的读取与持久化。
+ * 快捷配置（标的 / 方向 / 常用策略）与每日风控护栏的读取和持久化。
  *
  * 读取顺序：本机缓存（同步、零延迟）→ 云端（异步、按 uid 隔离）。
- * 冲突处理：两端都使用「服务端时钟」的时间戳比较，不依赖本地时钟，避免时钟漂移误判。
- * 云端不可用时（迁移未执行 / 网络异常）自动降级为本机存储，功能不中断。
+ * 云端不可用或 005 迁移未执行时，本地缓存仍然保留完整配置。
  */
 export function useQuickOptions() {
-  const [data, setData] = useState<QuickOptionsData>(() => ({
-    symbols: [...DEFAULT_SYMBOLS],
-    directions: [...DEFAULT_DIRECTIONS],
-  }));
-  /** 用户是否做过配置。false 时对外回退到系统默认列表 */
+  const [data, setData] = useState<QuickOptionsData>(() => defaultQuickOptions());
   const [configured, setConfigured] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  // 最近一次云端同步时间戳（服务端时钟）。不参与渲染，用 ref 承载以避免多余的依赖。
   const syncedAtRef = useRef(0);
   const applySyncedAt = useCallback((value: number) => {
     syncedAtRef.current = value;
@@ -61,17 +58,30 @@ export function useQuickOptions() {
         const dirty = local?.dirty ?? false;
 
         if (dirty && local) {
-          // 上次保存没写进云端，补推本地结果
           const saved = await api.preferences.save(local.data);
           if (cancelled) return;
-          const next = { symbols: saved.symbols, directions: saved.directions };
+          const next: QuickOptionsData = {
+            symbols: saved.symbols,
+            directions: saved.directions,
+            strategies: saved.strategies.length > 0 ? saved.strategies : local.data.strategies,
+            riskGuard: saved.riskGuard.enabled ? saved.riskGuard : local.data.riskGuard,
+          };
           setData(next);
           setConfigured(true);
           applySyncedAt(saved.updatedAt);
           writeLocalQuickOptions(next, saved.updatedAt, false);
         } else if (remoteExists && (!local || remote.updatedAt > local.syncedAt)) {
-          // 云端较新（或本机从未保存过）：以云端为准
-          const next = { symbols: remote.symbols, directions: remote.directions };
+          const next: QuickOptionsData = {
+            symbols: remote.symbols,
+            directions: remote.directions,
+            strategies:
+              remote.strategies.length > 0
+                ? remote.strategies
+                : (local?.data.strategies ?? [...DEFAULT_STRATEGIES]),
+            riskGuard: remote.riskGuard.enabled
+              ? remote.riskGuard
+              : (local?.data.riskGuard ?? defaultRiskGuard()),
+          };
           setData(next);
           setConfigured(true);
           applySyncedAt(remote.updatedAt);
@@ -95,14 +105,18 @@ export function useQuickOptions() {
     async (next: QuickOptionsData): Promise<SaveQuickOptionsResult> => {
       const { value, warnings } = normalizeQuickOptions(next);
 
-      // 先落本机：即使云端失败，本次会话与下次启动仍然生效
       setData(value);
       setConfigured(true);
       writeLocalQuickOptions(value, syncedAtRef.current, true);
 
       try {
         const saved = await api.preferences.save(value);
-        const savedData = { symbols: saved.symbols, directions: saved.directions };
+        const savedData: QuickOptionsData = {
+          symbols: saved.symbols,
+          directions: saved.directions,
+          strategies: saved.strategies,
+          riskGuard: saved.riskGuard,
+        };
         setData(savedData);
         applySyncedAt(saved.updatedAt);
         setSyncError(null);
@@ -118,9 +132,10 @@ export function useQuickOptions() {
   );
 
   return {
-    /** 对外暴露的快捷项：未配置时回退到系统默认列表 */
     symbols: configured ? data.symbols : [...DEFAULT_SYMBOLS],
     directions: configured ? data.directions : [...DEFAULT_DIRECTIONS],
+    strategies: configured ? data.strategies : [...DEFAULT_STRATEGIES],
+    riskGuard: data.riskGuard,
     raw: data,
     configured,
     syncError,

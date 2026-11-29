@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getSupabase, toPublicError } from '@/lib/supabase';
 import { recalcAndPersistBalance } from '@/lib/balance';
+import { parseStrategyLevel } from '@/lib/tradeLevel';
+import { buildTradeInsertRow, writeTrade } from '@/lib/tradeWrite';
 import {
   DEFAULT_ACCOUNT_ID,
   createTradeSchema,
@@ -21,58 +23,6 @@ function fail(message: string, status = 500, error?: unknown) {
   return NextResponse.json({ error: message }, { status });
 }
 
-/**
- * 后加的可选列（direction 来自 003，复盘字段来自 004）。
- * 迁移脚本没跑时表结构可能是旧的，写入失败会逐个剔除缺列后重试，
- * 保证「没跑迁移」也不会写不进交易，只是新字段暂时存不下。
- */
-const OPTIONAL_COLUMNS = ['direction', 'execution_score', 'discipline_tags', 'emotion'] as const;
-
-function missingColumnOf(error: unknown): string | null {
-  const e = error as { code?: string; message?: string; details?: string } | null;
-  if (!e) return null;
-  const text = `${e.code ?? ''} ${e.message ?? ''} ${e.details ?? ''}`.toLowerCase();
-  const looksMissing =
-    text.includes('42703') ||
-    text.includes('does not exist') ||
-    text.includes('could not find') ||
-    text.includes('schema cache');
-  if (!looksMissing) return null;
-  return OPTIONAL_COLUMNS.find((column) => text.includes(column)) ?? null;
-}
-
-/**
- * CHECK 约束拒绝写入（Postgres 23514 check_violation）。
- * 场景：库里残留了旧枚举约束（如 trades_direction_check），而 direction 已是用户自定义文本。
- * 与缺列同策略降级：剔除该字段重试，保证交易本身不丢。
- */
-function checkViolationColumnOf(error: unknown): string | null {
-  const e = error as { code?: string; message?: string; details?: string } | null;
-  if (!e) return null;
-  const text = `${e.message ?? ''} ${e.details ?? ''}`.toLowerCase();
-  if (e.code !== '23514' && !text.includes('check constraint')) return null;
-  return OPTIONAL_COLUMNS.find((column) => text.includes(column)) ?? null;
-}
-
-/** 写入 trades，遇到缺列 / 约束冲突就剔除该列重试，直到成功或确认是别的错误 */
-async function writeTrade(
-  payload: Record<string, unknown>,
-  run: (data: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>
-): Promise<Record<string, unknown>> {
-  let current = payload;
-  for (let attempt = 0; attempt <= OPTIONAL_COLUMNS.length; attempt += 1) {
-    const result = await run(current);
-    if (!result.error) return result.data as Record<string, unknown>;
-
-    const column = missingColumnOf(result.error) ?? checkViolationColumnOf(result.error);
-    if (!column || !(column in current)) throw result.error;
-
-    current = { ...current };
-    delete current[column];
-  }
-  throw new Error('写入 trades 失败');
-}
-
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -82,6 +32,10 @@ export async function GET(request: Request) {
     const direction = searchParams.get('direction')?.trim();
     const strategy = searchParams.get('strategy')?.trim();
     const status = searchParams.get('status');
+    const emotion = searchParams.get('emotion')?.trim();
+    const disciplineTag = searchParams.get('disciplineTag')?.trim();
+    const level = searchParams.get('level')?.trim();
+    const plFilter = searchParams.get('plFilter')?.trim();
     const rawPage = searchParams.get('page');
     const rawPageSize = searchParams.get('pageSize');
     const accountId = parseAccountIdParam(searchParams.get('accountId'));
@@ -97,10 +51,16 @@ export async function GET(request: Request) {
       return fail('分页参数不合法', 400);
     }
     if (status && status !== 'open' && status !== 'closed') return fail('状态筛选不合法', 400);
+    if (plFilter && plFilter !== 'win' && plFilter !== 'loss') return fail('盈亏筛选不合法', 400);
+
+    // 复盘维度 / 数值盈亏 / 策略分级前缀在应用层过滤，原因：
+    // 1) profit_loss 在库里为 text 列，不能直接用 SQL 做数值比较；
+    // 2) emotion / discipline_tags 在未跑迁移 004 时可能缺列，应用层过滤可平滑降级。
+    const needsPostFilter = Boolean(emotion || disciplineTag || level || plFilter);
 
     let query = getSupabase()
       .from('trades')
-      .select('*', { count: page ? 'exact' : undefined })
+      .select('*', { count: page && !needsPostFilter ? 'exact' : undefined })
       .or(accountScope(accountId))
       .order('date', { ascending: false })
       .order('created_at', { ascending: false });
@@ -111,13 +71,37 @@ export async function GET(request: Request) {
     if (direction) query = query.eq('direction', direction);
     if (strategy) query = query.ilike('strategy', `%${strategy}%`);
     if (status) query = query.eq('is_closed', status === 'closed');
-    if (page) query = query.range((page - 1) * pageSize, page * pageSize - 1);
+    if (page && !needsPostFilter) query = query.range((page - 1) * pageSize, page * pageSize - 1);
 
     const { data, error, count } = await query;
     if (error) throw error;
 
+    let trades = (data ?? []).map((row: Record<string, unknown>) => parseTrade(row));
+
+    if (needsPostFilter) {
+      trades = trades.filter((t) => {
+        if (emotion && t.emotion !== emotion) return false;
+        if (disciplineTag && !t.disciplineTags.includes(disciplineTag as (typeof t.disciplineTags)[number])) {
+          return false;
+        }
+        if (level) {
+          const parsedLevel = parseStrategyLevel(t.strategy) ?? 'ungraded';
+          if (parsedLevel !== level) return false;
+        }
+        if (plFilter === 'win' && (!t.isClosed || t.profitLoss <= 0)) return false;
+        if (plFilter === 'loss' && (!t.isClosed || t.profitLoss >= 0)) return false;
+        return true;
+      });
+      const total = trades.length;
+      const paged = page ? trades.slice((page - 1) * pageSize, page * pageSize) : trades;
+      return NextResponse.json({
+        trades: paged,
+        ...(page ? { page, pageSize, total } : {}),
+      });
+    }
+
     return NextResponse.json({
-      trades: (data ?? []).map((row: Record<string, unknown>) => parseTrade(row)),
+      trades,
       ...(page ? { page, pageSize, total: count ?? 0 } : {}),
     });
   } catch (error) {
@@ -134,28 +118,12 @@ export async function POST(request: Request) {
     const input = parsed.data;
     const sb = getSupabase();
 
-    const insertPayload: Record<string, unknown> = {
-      symbol: input.symbol,
-      direction: input.direction,
-      strategy: input.strategy,
-      position: input.position,
-      open_amount: String(input.openAmount),
-      open_time: input.openTime,
-      close_reason: input.isClosed ? input.closeReason : 'pending',
-      remark: input.closeReason === 'other' ? (input.remark ?? null) : null,
-      profit_loss: String(input.isClosed ? input.profitLoss : 0),
-      date: input.date,
-      is_closed: input.isClosed,
-      account_id: input.accountId,
-      execution_score: input.executionScore,
-      discipline_tags: input.disciplineTags,
-      emotion: input.emotion,
-    };
+    const insertPayload = buildTradeInsertRow(input);
 
     const trade = await writeTrade(insertPayload, (data) =>
       sb.from('trades').insert(data).select().single()
     );
-    const insertedId = trade.id as string;
+    const insertedId = (trade as Record<string, unknown>).id as string;
 
     const newBalance = await recalcAndPersistBalance(input.accountId);
 
@@ -208,18 +176,20 @@ export async function PUT(request: Request) {
     if (rest.executionScore !== undefined) updateData.execution_score = rest.executionScore;
     if (rest.disciplineTags !== undefined) updateData.discipline_tags = rest.disciplineTags;
     if (rest.emotion !== undefined) updateData.emotion = rest.emotion;
+    if (rest.plannedRisk !== undefined) updateData.planned_risk = rest.plannedRisk;
+    if (rest.fee !== undefined) updateData.fee = rest.fee;
+    if (rest.chartUrl !== undefined) updateData.chart_url = rest.chartUrl;
     const closed = rest.isClosed ?? Boolean(oldTrade.is_closed);
     if (rest.isClosed !== undefined || rest.closeReason !== undefined) {
       updateData.close_reason = closed ? (rest.closeReason ?? oldTrade.close_reason) : 'pending';
     }
-    if (rest.remark !== undefined) updateData.remark = rest.remark ?? null;
+    if (rest.remark !== undefined) updateData.remark = rest.remark.trim() ? rest.remark.trim() : null;
     if (rest.profitLoss !== undefined) {
       updateData.profit_loss = String(closed ? rest.profitLoss : 0);
     }
-    // 取消平仓（已平仓 → 持有中）时，必须清掉旧盈亏与备注，否则「持有中」的单子仍参与余额结算
+    // 取消平仓（已平仓 → 持有中）时，清掉旧盈亏避免参与余额结算，但保留备注心得
     if (rest.isClosed === false) {
       updateData.profit_loss = '0';
-      updateData.remark = null;
     }
 
     const updated = await writeTrade(updateData, (data) =>
@@ -247,6 +217,9 @@ export async function PUT(request: Request) {
           execution_score: oldTrade.execution_score,
           discipline_tags: oldTrade.discipline_tags,
           emotion: oldTrade.emotion,
+          planned_risk: oldTrade.planned_risk,
+          fee: oldTrade.fee,
+          chart_url: oldTrade.chart_url,
         })
         .eq('id', id);
       await recalcAndPersistBalance(accountId);

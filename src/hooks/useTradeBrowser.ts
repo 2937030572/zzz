@@ -5,12 +5,17 @@ import { api } from '@/lib/api';
 import type { Trade } from '@/lib/schema';
 
 export type TradeStatusFilter = 'all' | 'open' | 'closed';
+export type TradePlFilter = 'all' | 'win' | 'loss';
 
 export interface TradeFilters {
   keyword: string;
   direction: string;
   strategy: string;
   status: TradeStatusFilter;
+  emotion: string;
+  disciplineTag: string;
+  level: string;
+  plFilter: TradePlFilter;
   startDate: string;
   endDate: string;
 }
@@ -22,6 +27,10 @@ const emptyFilters = (): TradeFilters => ({
   direction: '',
   strategy: '',
   status: 'all',
+  emotion: '',
+  disciplineTag: '',
+  level: '',
+  plFilter: 'all',
   startDate: '',
   endDate: '',
 });
@@ -52,6 +61,10 @@ export function useTradeBrowser(accountId: number) {
         direction: filters.direction,
         strategy: filters.strategy,
         status: filters.status === 'all' ? undefined : filters.status,
+        emotion: filters.emotion || undefined,
+        disciplineTag: filters.disciplineTag || undefined,
+        level: filters.level || undefined,
+        plFilter: filters.plFilter === 'all' ? undefined : filters.plFilter,
         startDate: filters.startDate,
         endDate: filters.endDate,
       });
@@ -85,6 +98,12 @@ export function useTradeBrowser(accountId: number) {
     setPage(1);
   }, []);
 
+  /** 从归因面板或日历钻取时，重置旧条件并应用目标筛选 */
+  const replaceFilters = useCallback((patch: Partial<TradeFilters>) => {
+    setFilters({ ...emptyFilters(), ...patch });
+    setPage(1);
+  }, []);
+
   const clearFilters = useCallback(() => {
     setFilters(emptyFilters());
     setPage(1);
@@ -93,6 +112,7 @@ export function useTradeBrowser(accountId: number) {
   return {
     filters,
     updateFilters,
+    replaceFilters,
     clearFilters,
     page,
     setPage,

@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import {
+  defaultRiskGuard,
+  type QuickOptionsData,
+} from './quickOptions';
+import {
   accountSchema,
   tradeSchema,
   fundRecordSchema,
@@ -75,6 +79,11 @@ const tradesRes = z.object({
   total: z.number().int().nonnegative().optional(),
 });
 const tradeWriteRes = z.object({ trade: tradeSchema, balance: z.number() });
+const tradeImportRes = z.object({
+  importedTrades: z.number().int().nonnegative(),
+  importedFundRecords: z.number().int().nonnegative(),
+  balance: z.number(),
+});
 const fundRecordsRes = z.object({ records: z.array(fundRecordSchema) });
 const fundWriteRes = z.object({ record: fundRecordSchema, balance: z.number() });
 const deleteRes = z.object({ success: z.boolean(), balance: z.number() });
@@ -82,6 +91,15 @@ const deleteRes = z.object({ success: z.boolean(), balance: z.number() });
 const preferencesRes = z.object({
   symbols: z.array(z.string()),
   directions: z.array(z.string()),
+  strategies: z.array(z.string()).default([]),
+  riskGuard: z
+    .object({
+      enabled: z.boolean().default(false),
+      dailyMaxLoss: z.number().default(0),
+      dailyMaxTrades: z.number().default(0),
+      maxLossStreak: z.number().default(3),
+    })
+    .default(defaultRiskGuard()),
   /** 服务端时钟的时间戳；0 表示该用户尚未保存过任何配置 */
   updatedAt: z.number(),
 });
@@ -112,6 +130,10 @@ export const api = {
       direction?: string;
       strategy?: string;
       status?: 'open' | 'closed';
+      emotion?: string;
+      disciplineTag?: string;
+      level?: string;
+      plFilter?: 'win' | 'loss';
       page?: number;
       pageSize?: number;
     }) =>
@@ -122,6 +144,12 @@ export const api = {
       request('/trades', { method: 'PUT', body: JSON.stringify({ id, ...data }) }, tradeWriteRes),
     delete: (id: string, accountId?: number) =>
       request(`/trades${qs({ id, accountId })}`, { method: 'DELETE' }, deleteRes),
+    importBatch: (data: {
+      accountId: number;
+      trades: CreateTradeInput[];
+      fundRecords: CreateFundRecordInput[];
+    }) =>
+      request('/trades/import', { method: 'POST', body: JSON.stringify(data) }, tradeImportRes),
   },
 
   fundRecords: {
@@ -135,7 +163,7 @@ export const api = {
 
   preferences: {
     get: () => request('/preferences', undefined, preferencesRes),
-    save: (data: { symbols: string[]; directions: string[] }) =>
+    save: (data: QuickOptionsData) =>
       request(
         '/preferences',
         { method: 'PUT', body: JSON.stringify(data) },

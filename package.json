@@ -9,6 +9,7 @@
     "preinstall": "npx only-allow pnpm",
     "lint": "eslint",
     "start": "bash ./scripts/start.sh",
+    "test": "node scripts/run-tests.mjs",
     "ts-check": "tsc -p tsconfig.json"
   },
   "dependencies": {

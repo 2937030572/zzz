@@ -1,25 +1,39 @@
 'use client';
 
-import { useCallback, useState } from 'react';
-import { Activity, Download, RefreshCw } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  Copy,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  RefreshCw,
+  ShieldAlert,
+  Upload,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Toaster, toast } from 'sonner';
 import { api } from '@/lib/api';
 import type { Account, FundType, Trade } from '@/lib/schema';
 import { DEFAULT_ACCOUNT_ID } from '@/lib/schema';
 import { useTradingData } from '@/hooks/useTradingData';
-import { useTradeBrowser } from '@/hooks/useTradeBrowser';
+import { useTradeBrowser, type TradeFilters } from '@/hooks/useTradeBrowser';
 import { useTradeForm } from '@/hooks/useTradeForm';
 import { useTradeStats } from '@/hooks/useTradeStats';
 import { useQuickOptions } from '@/hooks/useQuickOptions';
-import type { QuickKind } from '@/lib/quickOptions';
+import { evaluateRiskGuard } from '@/lib/analytics';
 import { getCloseReasonText } from '@/lib/format';
 import { disciplineLabel, emotionLabel, executionLabel } from '@/lib/review';
+import { buildMarkdownReviewReport, buildTradesCsv } from '@/lib/exportReport';
 import { daysAgoStr, todayStr } from '@/lib/date';
 import { BalanceCard } from '@/components/BalanceCard';
 import { EquityChart } from '@/components/EquityChart';
+import { ImportDialog } from '@/components/ImportDialog';
 import { OtherReasonDialog } from '@/components/OtherReasonDialog';
-import { QuickOptionsDialog } from '@/components/QuickOptionsDialog';
+import { PnlCalendar } from '@/components/PnlCalendar';
+import { QuickOptionsDialog, type QuickDialogTab } from '@/components/QuickOptionsDialog';
+import { RiskGuardBanner } from '@/components/RiskGuardBanner';
 import { StatsPanel } from '@/components/StatsPanel';
 import { TradeDialog } from '@/components/TradeDialog';
 import { TradeTable } from '@/components/TradeTable';
@@ -28,6 +42,18 @@ type DialogMode = 'create' | 'edit' | 'view' | null;
 
 function toMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+function downloadBlob(content: string, mime: string, filename: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 export default function TradingApp() {
@@ -39,45 +65,55 @@ export default function TradingApp() {
   const [mode, setMode] = useState<DialogMode>(null);
   const [editing, setEditing] = useState<Trade | null>(null);
   const [busy, setBusy] = useState(false);
-  const [quickKind, setQuickKind] = useState<QuickKind>('symbols');
+  const [quickTab, setQuickTab] = useState<QuickDialogTab>('symbols');
   const [quickOpen, setQuickOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const tableSectionRef = useRef<HTMLDivElement>(null);
 
   const { currentAccountId, loadData, refreshAccounts } = data;
   const browser = useTradeBrowser(currentAccountId);
 
+  const today = todayStr();
+  const riskGuardStatus = useMemo(
+    () => evaluateRiskGuard(data.trades, quick.riskGuard, today),
+    [data.trades, quick.riskGuard, today]
+  );
+
   /** 页面刷新同时更新统计数据与当前筛选页，避免两处内容不同步。 */
-  const refresh = useCallback(
-    async () => {
-      await Promise.all([loadData(currentAccountId, true), browser.refresh()]);
-    },
-    [browser, currentAccountId, loadData]
-  );
+  const refresh = useCallback(async () => {
+    await Promise.all([loadData(currentAccountId, true), browser.refresh()]);
+  }, [browser, currentAccountId, loadData]);
 
-  const run = useCallback(
-    async (fn: () => Promise<void>) => {
-      setBusy(true);
-      try {
-        await fn();
-      } finally {
-        setBusy(false);
-      }
-    },
-    []
-  );
+  const run = useCallback(async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      setBusy(false);
+    }
+  }, []);
 
-  // ── 快捷配置 ──────────────────────────────────────────────────────────────
+  const scrollToTable = useCallback(() => {
+    tableSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
 
-  const openQuickOptions = useCallback((kind: QuickKind) => {
-    setQuickKind(kind);
+  // ── 快捷配置与风控 ────────────────────────────────────────────────────────
+
+  const openQuickOptions = useCallback((tab: QuickDialogTab) => {
+    setQuickTab(tab);
     setQuickOpen(true);
   }, []);
 
-  /** 新增交易时把用户的第一个方向作为默认值预填 */
+  /** 新增交易时把用户的第一个方向作为默认值预填；若触发了风控护栏则温和提醒 */
   const openCreateTrade = useCallback(() => {
+    if (riskGuardStatus.triggered) {
+      toast.warning(riskGuardStatus.alerts[0]?.title ?? '今日已触发风控护栏，请谨慎开仓');
+    }
     form.reset({ direction: quick.directions[0] ?? '' });
     setEditing(null);
     setMode('create');
-  }, [form, quick.directions]);
+  }, [form, quick.directions, riskGuardStatus]);
 
   // ── 账户 ──────────────────────────────────────────────────────────────────
 
@@ -90,7 +126,7 @@ export default function TradingApp() {
         toast.success('账户已创建');
       } catch (error) {
         toast.error(toMessage(error, '创建账户失败'));
-        throw error; // 让调用方（AccountManager）知道失败，避免误清空输入
+        throw error;
       }
     });
   };
@@ -126,7 +162,12 @@ export default function TradingApp() {
   const handleSubmitFund = async (type: FundType, amount: number, date: string) => {
     await run(async () => {
       try {
-        const res = await api.fundRecords.create({ type, amount, date, accountId: currentAccountId });
+        const res = await api.fundRecords.create({
+          type,
+          amount,
+          date,
+          accountId: currentAccountId,
+        });
         data.applyFundSaved(res.record, res.balance);
         toast.success(type === 'deposit' ? '入金已记录' : '出金已记录');
       } catch (error) {
@@ -155,7 +196,12 @@ export default function TradingApp() {
     setMode('edit');
   };
 
-  /** 详情只读态：字段已载入表单，切换到编辑模式即可直接改 */
+  const handleQuickCloseTrade = (trade: Trade) => {
+    form.load(trade, { quickClose: true });
+    setEditing(trade);
+    setMode('edit');
+  };
+
   const handleViewTrade = (trade: Trade) => {
     form.load(trade);
     setEditing(trade);
@@ -176,11 +222,19 @@ export default function TradingApp() {
       toast.error('盈亏金额必须是有效数字');
       return;
     }
+    const chartUrl = form.values.chartUrl.trim();
+    if (chartUrl && !/^https?:\/\/.+/i.test(chartUrl)) {
+      toast.error('图表链接必须以 http:// 或 https:// 开头');
+      return;
+    }
 
     await run(async () => {
       try {
         if (mode === 'edit' && editing) {
-          const res = await api.trades.update(editing.id, form.buildPayload('edit', currentAccountId));
+          const res = await api.trades.update(
+            editing.id,
+            form.buildPayload('edit', currentAccountId)
+          );
           data.applyTradeSaved(res.trade, res.balance);
           await browser.refresh();
           toast.success('交易已更新');
@@ -212,14 +266,76 @@ export default function TradingApp() {
     });
   };
 
-  // ── 其他 ──────────────────────────────────────────────────────────────────
+  // ── 筛选联动 & 日历钻取 ───────────────────────────────────────────────────
 
-  const handleQuickRange = useCallback((days: number) => {
-    stats.setFilterStartDate(daysAgoStr(days - 1));
-    stats.setFilterEndDate(todayStr());
-  }, [stats]);
+  const handleQuickRange = useCallback(
+    (days: number) => {
+      stats.setFilterStartDate(daysAgoStr(days - 1));
+      stats.setFilterEndDate(todayStr());
+    },
+    [stats]
+  );
 
-  const handleExport = () => {
+  const handleSyncDatesToTable = useCallback(() => {
+    browser.updateFilters({
+      startDate: stats.filterStartDate,
+      endDate: stats.filterEndDate,
+    });
+    scrollToTable();
+  }, [browser, scrollToTable, stats.filterEndDate, stats.filterStartDate]);
+
+  const handleDrillDown = useCallback(
+    (patch: Partial<TradeFilters>) => {
+      browser.replaceFilters(patch);
+      scrollToTable();
+    },
+    [browser, scrollToTable]
+  );
+
+  const handleSelectCalendarDay = useCallback(
+    (date: string) => {
+      stats.setFilterStartDate(date);
+      stats.setFilterEndDate(date);
+      browser.replaceFilters({ startDate: date, endDate: date });
+      scrollToTable();
+    },
+    [browser, scrollToTable, stats]
+  );
+
+  // ── 导出 ──────────────────────────────────────────────────────────────────
+
+  const accounts: Account[] = data.accounts;
+  const currentAccountName =
+    accounts.find((a) => a.id === currentAccountId)?.name ?? `账户 ${currentAccountId}`;
+
+  const handleCopyMarkdownReport = async () => {
+    const md = buildMarkdownReviewReport({
+      accountName: currentAccountName,
+      startDate: stats.filterStartDate,
+      endDate: stats.filterEndDate,
+      balance: data.balance,
+      stats: stats.filteredStats,
+      tradingDrawdown: stats.tradingDrawdown,
+      attribution: stats.attribution,
+      trades: stats.filteredTrades,
+    });
+    setExportOpen(false);
+    try {
+      await navigator.clipboard.writeText(md);
+      toast.success('已复制 Markdown 复盘报告，可直接粘贴给 AI 或笔记软件');
+    } catch {
+      downloadBlob(md, 'text/markdown;charset=utf-8', `交易复盘_${todayStr()}.md`);
+      toast.success('已导出 Markdown 复盘报告');
+    }
+  };
+
+  const handleExportCsv = () => {
+    const csv = buildTradesCsv(stats.filteredTrades);
+    setExportOpen(false);
+    downloadBlob(csv, 'text/csv;charset=utf-8', `交易笔记_${todayStr()}.csv`);
+  };
+
+  const handleExportJson = () => {
     const payload = {
       exportedAt: new Date().toISOString(),
       accountId: currentAccountId,
@@ -232,8 +348,12 @@ export default function TradingApp() {
         入场策略: t.strategy,
         仓位: `${t.position}%`,
         开仓金额: t.openAmount,
+        计划风险: t.plannedRisk,
+        手续费: t.fee,
         开仓时间: `${t.date} ${t.openTime}`,
         平仓原因: getCloseReasonText(t.closeReason, t.remark),
+        备注: t.remark,
+        图表链接: t.chartUrl,
         盈亏金额: t.profitLoss,
         状态: t.isClosed ? '已平仓' : '持有中',
         执行度: executionLabel(t.executionScore),
@@ -248,39 +368,112 @@ export default function TradingApp() {
       })),
     };
 
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `交易笔记_${todayStr()}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setExportOpen(false);
+    downloadBlob(
+      JSON.stringify(payload, null, 2),
+      'application/json',
+      `交易笔记_${todayStr()}.json`
+    );
   };
-
-  const accounts: Account[] = data.accounts;
 
   return (
     <main className="app-shell w-full min-w-0 px-3 py-4 sm:px-5 sm:py-6 lg:px-8 lg:py-8 2xl:px-12">
       <Toaster position="top-center" richColors closeButton />
       <header className="app-header mb-6 flex flex-wrap items-end justify-between gap-4 px-5 py-5 sm:px-6">
         <div className="relative z-10">
-          <p className="eyebrow"><Activity className="h-3.5 w-3.5 text-up" />Trading journal</p>
+          <p className="eyebrow">
+            <Activity className="h-3.5 w-3.5 text-up" />
+            Trading journal
+          </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">交易笔记</h1>
-          <p className="num mt-1.5 text-sm text-muted-foreground">{todayStr()} · 记录、复盘、迭代</p>
+          <p className="num mt-1.5 text-sm text-muted-foreground">
+            {today} · 记录、归因、迭代
+          </p>
         </div>
-        <div className="relative z-10 flex gap-2">
+        <div className="relative z-10 flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => openQuickOptions('riskGuard')}
+          >
+            <ShieldAlert className="mr-1.5 h-3.5 w-3.5" />
+            风控 / 模板
+          </Button>
           <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={data.loading}>
             <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
             刷新
           </Button>
-          <Button variant="outline" size="sm" onClick={handleExport}>
-            <Download className="mr-1.5 h-3.5 w-3.5" />
-            导出
-          </Button>
+          <Popover open={exportOpen} onOpenChange={setExportOpen}>
+            <PopoverTrigger asChild>
+              <Button variant="outline" size="sm">
+                <Download className="mr-1.5 h-3.5 w-3.5" />
+                导入 / 导出
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-60 p-1.5">
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMarkdownReport()}
+                  className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                  <div>
+                    <div className="font-medium">复制复盘报告 (MD)</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      含归因与笔记，可粘贴给 AI
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-muted-foreground" />
+                  <div>
+                    <div className="font-medium">导出 CSV 表格</div>
+                    <div className="text-[11px] text-muted-foreground">Excel 直接打开当前区间</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+                  <div>
+                    <div className="font-medium">导出 JSON 备份</div>
+                    <div className="text-[11px] text-muted-foreground">含出入金全量原始数据</div>
+                  </div>
+                </button>
+                <div className="my-1 border-t border-border" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportOpen(false);
+                    setImportOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <Upload className="h-3.5 w-3.5 text-muted-foreground" />
+                  <div>
+                    <div className="font-medium">导入 / 恢复数据</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      支持 JSON 备份或 CSV 批量导入
+                    </div>
+                  </div>
+                </button>
+              </div>
+            </PopoverContent>
+          </Popover>
         </div>
       </header>
+
+      <RiskGuardBanner
+        status={riskGuardStatus}
+        onConfigure={() => openQuickOptions('riskGuard')}
+      />
 
       {data.error && (
         <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm">
@@ -316,6 +509,13 @@ export default function TradingApp() {
 
           <EquityChart balance={data.balance} chartData={stats.chartData} />
 
+          <PnlCalendar
+            dailyPnlMap={stats.dailyPnlMap}
+            selectedStartDate={stats.filterStartDate}
+            selectedEndDate={stats.filterEndDate}
+            onSelectDay={handleSelectCalendarDay}
+          />
+
           <StatsPanel
             periodSelections={stats.periodSelections}
             setPeriodSelections={stats.setPeriodSelections}
@@ -326,38 +526,46 @@ export default function TradingApp() {
             setFilterEndDate={stats.setFilterEndDate}
             dateRangeInvalid={stats.dateRangeInvalid}
             onQuickRange={handleQuickRange}
+            onSyncDatesToTable={handleSyncDatesToTable}
+            onDrillDown={handleDrillDown}
             stats={stats.filteredStats}
+            attribution={stats.attribution}
             tradeCount={stats.filteredTrades.length}
             maxDrawdown={stats.maxDrawdown}
+            tradingDrawdown={stats.tradingDrawdown}
             streaks={stats.streaks}
           />
 
-          <TradeTable
-            trades={browser.trades}
-            total={browser.total}
-            page={browser.page}
-            pageSize={browser.pageSize}
-            filters={browser.filters}
-            loading={browser.loading}
-            error={browser.error}
-            symbols={quick.symbols}
-            directions={quick.directions}
-            onFilterChange={browser.updateFilters}
-            onClearFilters={browser.clearFilters}
-            onPageChange={browser.setPage}
-            onRetry={() => void browser.refresh()}
-            onEdit={handleEditTrade}
-            onView={handleViewTrade}
-            onDelete={handleDeleteTrade}
-            action={
-              <div className="flex gap-2">
-                <OtherReasonDialog trades={stats.otherReasonTrades} />
-                <Button size="sm" onClick={openCreateTrade}>
-                  记一笔
-                </Button>
-              </div>
-            }
-          />
+          <div ref={tableSectionRef}>
+            <TradeTable
+              trades={browser.trades}
+              total={browser.total}
+              page={browser.page}
+              pageSize={browser.pageSize}
+              filters={browser.filters}
+              loading={browser.loading}
+              error={browser.error}
+              symbols={quick.symbols}
+              directions={quick.directions}
+              openTradesCount={stats.openTradesCount}
+              onFilterChange={browser.updateFilters}
+              onClearFilters={browser.clearFilters}
+              onPageChange={browser.setPage}
+              onRetry={() => void browser.refresh()}
+              onEdit={handleEditTrade}
+              onQuickClose={handleQuickCloseTrade}
+              onView={handleViewTrade}
+              onDelete={handleDeleteTrade}
+              action={
+                <div className="flex gap-2">
+                  <OtherReasonDialog trades={stats.otherReasonTrades} />
+                  <Button size="sm" onClick={openCreateTrade}>
+                    记一笔
+                  </Button>
+                </div>
+              }
+            />
+          </div>
         </div>
       )}
 
@@ -378,6 +586,7 @@ export default function TradingApp() {
         onRequestEdit={() => setMode('edit')}
         symbols={quick.symbols}
         directions={quick.directions}
+        strategies={quick.strategies}
         onManageQuickOptions={openQuickOptions}
       />
 
@@ -387,8 +596,20 @@ export default function TradingApp() {
           onOpenChange={setQuickOpen}
           data={quick.raw}
           syncError={quick.syncError}
-          initialKind={quickKind}
+          initialTab={quickTab}
           onSave={quick.save}
+        />
+      )}
+
+      {importOpen && (
+        <ImportDialog
+          open
+          onOpenChange={setImportOpen}
+          accountId={currentAccountId}
+          accountName={currentAccountName}
+          existingTrades={data.trades}
+          existingFundRecords={data.fundRecords}
+          onImported={refresh}
         />
       )}
     </main>
