@@ -103,6 +103,13 @@ const preferencesRes = z.object({
   /** 服务端时钟的时间戳；0 表示该用户尚未保存过任何配置 */
   updatedAt: z.number(),
 });
+const fundPlanSchema = z.object({
+  id: z.number(), uid: z.string(), month: z.string(), total_assets: z.union([z.string(), z.number()]),
+  investment_percent: z.union([z.string(), z.number()]), investment_amount: z.union([z.string(), z.number()]),
+  allocations: z.array(z.object({ id: z.string(), name: z.string(), amount: z.number() })),
+  edit_count: z.number(), confirmed: z.boolean(), rollover: z.unknown().nullable(), updated_at: z.string(),
+});
+const fundPlanRes = z.object({ plan: fundPlanSchema.nullable() });
 
 // ── API ─────────────────────────────────────────────────────────────────────
 
@@ -169,6 +176,15 @@ export const api = {
         { method: 'PUT', body: JSON.stringify(data) },
         preferencesRes
       ),
+  },
+
+  fundPlans: {
+    get: (month: string) => request(`/fund-plans?month=${encodeURIComponent(month)}`, undefined, fundPlanRes),
+    save: (data: { month: string; totalAssets: number; investmentPercent: number; allocations: { id: string; name: string; amount: number }[] }) =>
+      request('/fund-plans', { method: 'PUT', body: JSON.stringify(data) }, fundPlanRes),
+    confirm: (month: string) => request('/fund-plans', { method: 'POST', body: JSON.stringify({ action: 'confirm', month }) }, fundPlanRes),
+    rollover: (data: { month: string; addTo: 'living' | 'savings'; amount: number; livingName?: string }) =>
+      request('/fund-plans', { method: 'POST', body: JSON.stringify({ action: 'rollover', rollover: data }) }, z.object({ success: z.boolean(), appliedToMonth: z.string() })),
   },
 };
 

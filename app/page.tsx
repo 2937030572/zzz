@@ -28,6 +28,7 @@ import { disciplineLabel, emotionLabel, executionLabel } from '@/lib/review';
 import { buildMarkdownReviewReport, buildTradesCsv } from '@/lib/exportReport';
 import { daysAgoStr, todayStr } from '@/lib/date';
 import { BalanceCard } from '@/components/BalanceCard';
+import { FundPlanCard } from '@/components/FundPlanCard';
 import { EquityChart } from '@/components/EquityChart';
 import { ImportDialog } from '@/components/ImportDialog';
 import { OtherReasonDialog } from '@/components/OtherReasonDialog';
@@ -492,6 +493,7 @@ export default function TradingApp() {
         </div>
       ) : (
         <div className="space-y-5">
+          <FundPlanCard />
           <BalanceCard
             balance={data.balance}
             totalDeposit={stats.totalDeposit}
