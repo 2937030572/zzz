@@ -107,9 +107,11 @@ const fundPlanSchema = z.object({
   id: z.number(), uid: z.string(), month: z.string(), total_assets: z.union([z.string(), z.number()]),
   investment_percent: z.union([z.string(), z.number()]), investment_amount: z.union([z.string(), z.number()]),
   allocations: z.array(z.object({ id: z.string(), name: z.string(), percent: z.number(), amount: z.number().optional() })),
-  edit_count: z.number(), confirmed: z.boolean(), rollover: z.unknown().nullable(), budget_loss: z.union([z.number(), z.string()]).default(0), weekly_checkin: z.record(z.boolean()).default({}), updated_at: z.string(),
+  edit_count: z.number(), confirmed: z.boolean(), rollover: z.unknown().nullable(), weekly_checkin: z.record(z.boolean()).default({}), updated_at: z.string(),
 });
+const fundPlanGetRes = z.object({ plan: fundPlanSchema.nullable(), monthlyLossUsd: z.number() });
 const fundPlanRes = z.object({ plan: fundPlanSchema.nullable() });
+const exchangeRateRes = z.object({ rate: z.number().positive(), base: z.string(), quote: z.string(), updatedAt: z.string().nullable() });
 
 // ── API ─────────────────────────────────────────────────────────────────────
 
@@ -179,14 +181,16 @@ export const api = {
   },
 
   fundPlans: {
-    get: (month: string) => request(`/fund-plans?month=${encodeURIComponent(month)}`, undefined, fundPlanRes),
+    get: (month: string, accountId: number) => request(`/fund-plans?month=${encodeURIComponent(month)}&accountId=${accountId}`, undefined, fundPlanGetRes),
     save: (data: { month: string; totalAssets: number; investmentPercent: number; allocations: { id: string; name: string; percent: number }[] }) =>
       request('/fund-plans', { method: 'PUT', body: JSON.stringify(data) }, fundPlanRes),
     confirm: (month: string) => request('/fund-plans', { method: 'POST', body: JSON.stringify({ action: 'confirm', month }) }, fundPlanRes),
-    setBudgetLoss: (month: string, amount: number) => request('/fund-plans', { method: 'POST', body: JSON.stringify({ action: 'budget-loss', month, amount }) }, fundPlanRes),
     setWeeklyCheckin: (month: string, week: string, checked: boolean) => request('/fund-plans', { method: 'POST', body: JSON.stringify({ action: 'weekly-checkin', month, week, checked }) }, fundPlanRes),
-    rollover: (data: { month: string; addTo: 'living' | 'savings'; amount: number; livingName?: string }) =>
+    rollover: (data: { month: string; amount: number; allocationId: string; allocationName: string }) =>
       request('/fund-plans', { method: 'POST', body: JSON.stringify({ action: 'rollover', rollover: data }) }, z.object({ success: z.boolean(), appliedToMonth: z.string() })),
+  },
+  exchangeRate: {
+    usdCny: () => request('/exchange-rate', undefined, exchangeRateRes),
   },
 };
 

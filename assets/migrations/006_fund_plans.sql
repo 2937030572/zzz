@@ -11,7 +11,6 @@ CREATE TABLE IF NOT EXISTS public.fund_plans (
   edit_count integer NOT NULL DEFAULT 0 CHECK (edit_count BETWEEN 0 AND 2),
   confirmed boolean NOT NULL DEFAULT false,
   rollover jsonb,
-  budget_loss numeric(14, 2) NOT NULL DEFAULT 0 CHECK (budget_loss >= 0),
   weekly_checkin jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -22,8 +21,8 @@ CREATE INDEX IF NOT EXISTS fund_plans_uid_month_idx ON public.fund_plans (uid, m
 
 COMMENT ON TABLE public.fund_plans IS '独立于交易记录的每月资金规划';
 
-ALTER TABLE public.fund_plans ADD COLUMN IF NOT EXISTS budget_loss numeric(14, 2) NOT NULL DEFAULT 0 CHECK (budget_loss >= 0);
 ALTER TABLE public.fund_plans ADD COLUMN IF NOT EXISTS weekly_checkin jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE public.fund_plans DROP COLUMN IF EXISTS budget_loss;
 
 -- 原子保存：并发请求也不能超过 2 次编辑；首次创建记作第 1 次。
 CREATE OR REPLACE FUNCTION public.save_fund_plan(

@@ -493,7 +493,7 @@ export default function TradingApp() {
         </div>
       ) : (
         <div className="space-y-5">
-          <FundPlanCard />
+          <FundPlanCard accountId={currentAccountId} />
           <BalanceCard
             balance={data.balance}
             totalDeposit={stats.totalDeposit}
