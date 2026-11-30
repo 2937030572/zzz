@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS public.fund_plans (
   edit_count integer NOT NULL DEFAULT 0 CHECK (edit_count BETWEEN 0 AND 2),
   confirmed boolean NOT NULL DEFAULT false,
   rollover jsonb,
+  budget_loss numeric(14, 2) NOT NULL DEFAULT 0 CHECK (budget_loss >= 0),
+  weekly_checkin jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (uid, month)
@@ -19,4 +21,41 @@ CREATE TABLE IF NOT EXISTS public.fund_plans (
 CREATE INDEX IF NOT EXISTS fund_plans_uid_month_idx ON public.fund_plans (uid, month DESC);
 
 COMMENT ON TABLE public.fund_plans IS '独立于交易记录的每月资金规划';
+
+ALTER TABLE public.fund_plans ADD COLUMN IF NOT EXISTS budget_loss numeric(14, 2) NOT NULL DEFAULT 0 CHECK (budget_loss >= 0);
+ALTER TABLE public.fund_plans ADD COLUMN IF NOT EXISTS weekly_checkin jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+-- 原子保存：并发请求也不能超过 2 次编辑；首次创建记作第 1 次。
+CREATE OR REPLACE FUNCTION public.save_fund_plan(
+  p_uid text, p_month date, p_total_assets numeric, p_investment_percent numeric, p_investment_amount numeric, p_allocations jsonb
+) RETURNS public.fund_plans LANGUAGE plpgsql SECURITY INVOKER SET search_path = public AS $$
+DECLARE v_plan public.fund_plans;
+BEGIN
+  INSERT INTO public.fund_plans(uid, month, total_assets, investment_percent, investment_amount, allocations, edit_count)
+  VALUES (p_uid, p_month, p_total_assets, p_investment_percent, p_investment_amount, p_allocations, 1)
+  ON CONFLICT (uid, month) DO UPDATE SET
+    total_assets = EXCLUDED.total_assets, investment_percent = EXCLUDED.investment_percent,
+    investment_amount = EXCLUDED.investment_amount, allocations = EXCLUDED.allocations,
+    edit_count = public.fund_plans.edit_count + 1, updated_at = now()
+  WHERE public.fund_plans.edit_count < 2 AND NOT public.fund_plans.confirmed
+  RETURNING * INTO v_plan;
+  RETURN v_plan;
+END; $$;
+
+-- 结余转存与下月写入在一个事务中，失败时两边都回滚。
+CREATE OR REPLACE FUNCTION public.apply_fund_rollover(p_uid text, p_month date, p_rollover jsonb, p_next jsonb)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path = public AS $$
+DECLARE v_next public.fund_plans;
+BEGIN
+  UPDATE public.fund_plans SET rollover = p_rollover, updated_at = now()
+  WHERE uid = p_uid AND month = p_month AND rollover IS NULL;
+  IF NOT FOUND THEN RETURN false; END IF;
+  INSERT INTO public.fund_plans(uid, month, total_assets, investment_percent, investment_amount, allocations, edit_count, confirmed)
+  VALUES (p_uid, (p_next->>'month')::date, (p_next->>'total_assets')::numeric, (p_next->>'investment_percent')::numeric,
+    (p_next->>'investment_amount')::numeric, p_next->'allocations', (p_next->>'edit_count')::integer, (p_next->>'confirmed')::boolean)
+  ON CONFLICT(uid, month) DO UPDATE SET total_assets = EXCLUDED.total_assets,
+    investment_percent = EXCLUDED.investment_percent, investment_amount = EXCLUDED.investment_amount,
+    allocations = EXCLUDED.allocations, edit_count = public.fund_plans.edit_count, confirmed = public.fund_plans.confirmed, updated_at = now();
+  RETURN true;
+END; $$;
 
