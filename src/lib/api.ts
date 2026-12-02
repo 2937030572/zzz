@@ -111,10 +111,15 @@ const preferencesRes = z.object({
 const fundPlanSchema = z.object({
   id: z.number(), uid: z.string(), month: z.string(), total_assets: z.union([z.string(), z.number()]),
   investment_percent: z.union([z.string(), z.number()]), investment_amount: z.union([z.string(), z.number()]),
+  usd_cny_rate: z.union([z.string(), z.number()]).nullable().optional(),
   allocations: z.array(z.object({ id: z.string(), name: z.string(), percent: z.number(), amount: z.number().optional() })),
   edit_count: z.number(), confirmed: z.boolean(), rollover: z.unknown().nullable(), weekly_checkin: z.record(z.boolean()).default({}), updated_at: z.string(),
 });
-const fundPlanGetRes = z.object({ plan: fundPlanSchema.nullable(), accountNetLoss: z.number() });
+const fundPlanGetRes = z.object({
+  plan: fundPlanSchema.nullable(),
+  month: z.string(),
+  monthlyRealizedPnl: z.object({ usd: z.number(), cny: z.number(), hasUsdAccounts: z.boolean() }),
+});
 const fundPlanRes = z.object({ plan: fundPlanSchema.nullable() });
 const exchangeRateRes = z.object({ rate: z.number().positive(), base: z.string(), quote: z.string(), updatedAt: z.string().nullable() });
 
@@ -186,8 +191,8 @@ export const api = {
   },
 
   fundPlans: {
-    get: (accountId: number) => request(`/fund-plans?accountId=${accountId}`, { cache: 'no-store' }, fundPlanGetRes),
-    save: (data: { totalAssets: number; investmentPercent: number; allocations: { id: string; name: string; percent: number }[] }) =>
+    get: (month: string) => request(`/fund-plans?month=${encodeURIComponent(month)}`, { cache: 'no-store' }, fundPlanGetRes),
+    save: (data: { totalAssets: number; investmentPercent: number; usdCnyRate: number | null; allocations: { id: string; name: string; percent: number }[] }) =>
       request('/fund-plans', { method: 'PUT', body: JSON.stringify(data) }, fundPlanRes),
     setWeeklyCheckin: (week: string, checked: boolean) =>
       request('/fund-plans', { method: 'POST', body: JSON.stringify({ action: 'weekly-checkin', week, checked }) }, fundPlanRes),

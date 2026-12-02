@@ -502,7 +502,7 @@ export default function TradingApp() {
         </div>
       ) : (
         <div className="space-y-5">
-          <FundPlanCard accountId={currentAccountId} currency={currentCurrency} tradeRevision={tradeRevision} />
+          <FundPlanCard tradeRevision={tradeRevision} />
           <BalanceCard
             balance={data.balance}
             currency={currentCurrency}

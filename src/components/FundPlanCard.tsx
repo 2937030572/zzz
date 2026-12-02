@@ -8,16 +8,19 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
-import type { Currency } from '@/lib/schema';
+import { fmtSigned } from '@/lib/format';
 
 type Allocation = { id: string; name: string; percent: number; amount?: number };
 type Plan = {
   total_assets: string | number;
   investment_percent: string | number;
   investment_amount: string | number;
+  usd_cny_rate?: string | number | null;
   allocations: Allocation[];
   weekly_checkin: Record<string, boolean>;
 };
+
+type MonthlyPnl = { usd: number; cny: number; hasUsdAccounts: boolean };
 
 const num = (value: unknown) => {
   const result = Number(value);
@@ -32,28 +35,24 @@ function weekKey(date: Date) {
   return `${d.getUTCFullYear()}-W${Math.ceil((((d.getTime() - first.getTime()) / 86400000) + 1) / 7)}`;
 }
 
-export function FundPlanCard({
-  accountId,
-  currency,
-  tradeRevision,
-}: {
-  accountId: number;
-  currency: Currency;
-  tradeRevision: number;
-}) {
+function monthKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function FundPlanCard({ tradeRevision }: { tradeRevision: number }) {
   const [totalAssets, setTotalAssets] = useState('');
   const [investmentPercent, setInvestmentPercent] = useState('');
+  const [usdCnyRate, setUsdCnyRate] = useState('');
   const [allocations, setAllocations] = useState<Allocation[]>([]);
   const [newName, setNewName] = useState('');
   const [plan, setPlan] = useState<Plan | null>(null);
-  const [accountNetLoss, setAccountNetLoss] = useState(0);
-  const [rate, setRate] = useState<number | null>(null);
-  const [rateUpdatedAt, setRateUpdatedAt] = useState<string | null>(null);
+  const [monthlyPnl, setMonthlyPnl] = useState<MonthlyPnl>({ usd: 0, cny: 0, hasUsdAccounts: true });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const loadSequence = useRef(0);
   const riskSequence = useRef(0);
   const previousTradeRevision = useRef(tradeRevision);
+  const currentMonth = monthKey(new Date());
 
   const assets = num(totalAssets);
   const investPercent = num(investmentPercent);
@@ -61,31 +60,31 @@ export function FundPlanCard({
   const allocationPercent = allocations.reduce((sum, item) => sum + num(item.percent), 0);
   const unusedPercent = cents(100 - investPercent - allocationPercent);
   const unusedAmount = cents(assets * unusedPercent / 100);
-  const lossCny = rate ? cents(accountNetLoss * rate) : null;
+  const rate = num(usdCnyRate);
+  const rateValid = usdCnyRate.trim() !== '' && Number.isFinite(rate) && rate > 0 && rate <= 1000;
+  const monthlyNetPnlCny = cents(monthlyPnl.cny + (rateValid ? monthlyPnl.usd * rate : 0));
+  const lossCny = monthlyPnl.hasUsdAccounts && !rateValid
+    ? null
+    : Math.max(0, cents(-monthlyNetPnlCny));
   const hasRiskPlan = Boolean(totalAssets.trim() && investmentPercent.trim());
-  const limitReached = hasRiskPlan && lossCny !== null && lossCny >= investmentAmount;
-  const currentWeek = weekKey(new Date());
+  const limitReached = hasRiskPlan && investmentAmount > 0 && lossCny !== null && lossCny >= investmentAmount;
+  const now = new Date();
+  const currentWeek = weekKey(now);
 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     ++riskSequence.current;
     setLoading(true);
     try {
-      const [result, fx] = await Promise.all([
-        api.fundPlans.get(accountId),
-        currency === 'USD'
-          ? api.exchangeRate.usdCny()
-          : Promise.resolve({ rate: 1, updatedAt: null }),
-      ]);
+      const result = await api.fundPlans.get(currentMonth);
       if (sequence !== loadSequence.current) return;
 
       setPlan(result.plan as unknown as Plan | null);
-      setAccountNetLoss(result.accountNetLoss);
-      setRate(fx.rate);
-      setRateUpdatedAt(fx.updatedAt);
+      setMonthlyPnl(result.monthlyRealizedPnl);
       if (result.plan) {
         setTotalAssets(String(result.plan.total_assets));
         setInvestmentPercent(String(result.plan.investment_percent));
+        setUsdCnyRate(String(result.plan.usd_cny_rate ?? ''));
         setAllocations(result.plan.allocations.map((item) => ({
           id: item.id,
           name: item.name,
@@ -95,6 +94,7 @@ export function FundPlanCard({
       } else {
         setTotalAssets('');
         setInvestmentPercent('');
+        setUsdCnyRate('');
         setAllocations([]);
       }
     } catch (error) {
@@ -105,27 +105,20 @@ export function FundPlanCard({
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [accountId, currency]);
+  }, [currentMonth]);
 
   const refreshRisk = useCallback(async () => {
     const sequence = ++riskSequence.current;
     try {
-      const [result, fx] = await Promise.all([
-        api.fundPlans.get(accountId),
-        currency === 'USD'
-          ? api.exchangeRate.usdCny()
-          : Promise.resolve({ rate: 1, updatedAt: null }),
-      ]);
+      const result = await api.fundPlans.get(currentMonth);
       if (sequence !== riskSequence.current) return;
-      setAccountNetLoss(result.accountNetLoss);
-      setRate(fx.rate);
-      setRateUpdatedAt(fx.updatedAt);
+      setMonthlyPnl(result.monthlyRealizedPnl);
     } catch (error) {
       if (sequence === riskSequence.current) {
-        toast.error(error instanceof Error ? error.message : '账户风控金额刷新失败');
+        toast.error(error instanceof Error ? error.message : '本月风控金额刷新失败');
       }
     }
-  }, [accountId, currency]);
+  }, [currentMonth]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
@@ -149,6 +142,14 @@ export function FundPlanCard({
       toast.error('请填写有效的人民币总资产和投资比例');
       return;
     }
+    if (usdCnyRate.trim() && !rateValid) {
+      toast.error('USD/CNY 汇率必须是大于 0 且不超过 1000 的数字');
+      return;
+    }
+    if (monthlyPnl.hasUsdAccounts && !rateValid) {
+      toast.error('请填写手动 USD/CNY 汇率后保存，以便准确汇总所有账户的风控金额');
+      return;
+    }
     if (investPercent + allocationPercent > 100.000001) {
       toast.error('投资与自定义分配比例合计不能超过 100%');
       return;
@@ -159,6 +160,7 @@ export function FundPlanCard({
       const result = await api.fundPlans.save({
         totalAssets: assets,
         investmentPercent: investPercent,
+        usdCnyRate: rateValid ? rate : null,
         allocations: allocations.map(({ id, name, percent }) => ({ id, name, percent })),
       });
       setPlan(result.plan as unknown as Plan);
@@ -200,11 +202,11 @@ export function FundPlanCard({
             <h2 className="text-lg font-semibold">持续资金规划</h2>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            规划跨月持续使用，不再按月份重建；总资产比例折算为账户风控亏损额度。
+            规划跨月持续使用；总资产比例作为本月所有交易账户的人民币净亏损上限。
           </p>
         </div>
         <span className="whitespace-nowrap text-xs text-muted-foreground">
-          所选交易账户 · 自动同步
+          {currentMonth} · 全部交易账户
         </span>
       </CardHeader>
 
@@ -213,7 +215,7 @@ export function FundPlanCard({
           <div className="h-24 animate-pulse rounded-lg bg-muted" />
         ) : (
           <>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
               <div className="rounded-xl border border-border bg-background/70 p-3">
                 <Label htmlFor="plan-assets" className="text-foreground/85">总资产（人民币）</Label>
                 <Input
@@ -229,7 +231,7 @@ export function FundPlanCard({
               </div>
 
               <div className="rounded-xl border border-up/50 bg-up/10 p-3">
-                <Label htmlFor="plan-invest-percent" className="text-up">账户风控额度占比</Label>
+                <Label htmlFor="plan-invest-percent" className="text-up">本月净亏损上限占比</Label>
                 <div className="mt-1 flex items-center gap-2">
                   <Input
                     id="plan-invest-percent"
@@ -248,6 +250,22 @@ export function FundPlanCard({
                   ¥{investmentAmount.toFixed(2)}
                 </div>
                 <div className="mt-1 text-[10px] text-up/70">总资产的 {investPercent.toFixed(1)}%</div>
+              </div>
+
+              <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3">
+                <Label htmlFor="usd-cny-rate" className="text-amber-300">手动汇率（1 USD = CNY）</Label>
+                <Input
+                  id="usd-cny-rate"
+                  type="number"
+                  min="0.000001"
+                  max="1000"
+                  step="0.0001"
+                  value={usdCnyRate}
+                  onChange={(event) => setUsdCnyRate(event.target.value)}
+                  className="num mt-1 border-amber-400/40 bg-background text-lg font-bold text-amber-300"
+                  placeholder="填写美元兑人民币汇率"
+                />
+                <div className="mt-1 text-[10px] text-muted-foreground">保存资金规划时一并保存</div>
               </div>
 
               <div className="rounded-xl border border-border bg-background/70 p-3">
@@ -332,20 +350,23 @@ export function FundPlanCard({
               <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="font-semibold">
-                  {limitReached ? '账户风控额度已达到：建议停止新增投资' : '所选账户累计已实现净亏损'}
+                  {limitReached ? '本月所有账户净亏损已达上限：建议停止新增投资' : '本月所有账户已实现净亏损'}
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground">
-                  <span className="money-value text-sm text-money">{currency} {accountNetLoss.toFixed(2)}</span>
-                  {' × 汇率 '}{rate?.toFixed(4) ?? '获取中'}{' = '}
-                  <span className="money-value text-sm text-money">{lossCny === null ? '—' : `¥${lossCny.toFixed(2)}`}</span>
+                  <span>USD账户净盈亏 </span>
+                  <span className="money-value text-sm text-money">{fmtSigned(monthlyPnl.usd, { currency: 'USD' })}</span>
+                  {' × '}{rateValid ? rate.toFixed(4) : '未填写'}{' + CNY账户净盈亏 '}
+                  <span className="money-value text-sm text-money">{fmtSigned(monthlyPnl.cny, { currency: 'CNY' })}</span>
+                  {' = 月净盈亏 '}
+                  <span className="money-value text-sm text-money">{monthlyPnl.hasUsdAccounts && !rateValid ? '待填写汇率' : fmtSigned(monthlyNetPnlCny, { currency: 'CNY' })}</span>
+                  {' · 净亏损 '}
+                  <span className="money-value text-sm text-down">{lossCny === null ? '—' : `¥${lossCny.toFixed(2)}`}</span>
                   {' / '}
                   <span className="money-value text-sm text-up">¥{investmentAmount.toFixed(2)}</span>
-                  {' 风控额度'}
+                  {' 本月上限'}
                 </div>
                 <div className="mt-1 text-[11px] text-muted-foreground">
-                  统计所选账户全部已平仓交易的净亏损，盈利会抵扣亏损，未平仓记录不计；交易记录变更后自动刷新。
-                  {currency === 'USD' ? ' 美元金额按实时美元兑人民币汇率换算。' : ' 人民币账户按 1:1 换算。'}
-                  {rateUpdatedAt ? ` 汇率缓存更新时间：${rateUpdatedAt}。` : ''}
+                  统计 {currentMonth} 全部账户已平仓交易；盈利抵扣亏损，未平仓交易不计。USD 按你填写的汇率换算成人民币，交易记录变更后自动刷新。
                 </div>
               </div>
             </div>
