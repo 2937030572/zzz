@@ -15,7 +15,6 @@ import {
 import type { PeriodStat, MaxDrawdown, StreakStats } from '@/hooks/useTradeStats';
 import type { AttributionRow, AttributionStats, SummaryStats } from '@/lib/analytics';
 import type { TradeFilters } from '@/hooks/useTradeBrowser';
-import { fmt } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { CardHeading, Money, SectionLabel, Stat, toneOf } from './primitives';
 
@@ -378,7 +377,9 @@ export function StatsPanel({
               tone={tradingDrawdown.percent < 0 ? 'down' : 'neutral'}
               hint={
                 tradingDrawdown.amount > 0
-                  ? `净盈亏回撤 ${fmt(tradingDrawdown.amount)}`
+                  ? (
+                    <span>净盈亏回撤 <Money value={tradingDrawdown.amount} className="text-sm" /></span>
+                  )
                   : '无回撤'
               }
             />
@@ -387,7 +388,11 @@ export function StatsPanel({
               value={maxDrawdown.percent}
               format="percent1"
               tone={maxDrawdown.percent < 0 ? 'down' : 'neutral'}
-              hint={maxDrawdown.amount > 0 ? `含出入金 ${fmt(maxDrawdown.amount)}` : undefined}
+              hint={
+                maxDrawdown.amount > 0
+                  ? <span>含出入金 <Money value={maxDrawdown.amount} className="text-sm" /></span>
+                  : undefined
+              }
             />
             <Stat label="当前连胜/连亏" value={curText} format="text" tone={curTone} />
             <Stat label="最长连胜" value={streaks.maxWin} format="int" tone="up" />
@@ -467,7 +472,7 @@ export function StatsPanel({
                         </td>
                         <td className="num px-3 py-2 text-right">{row.winRate}%</td>
                         <td className="px-3 py-2 text-right">
-                          <Money value={row.avgPL} tone={toneOf(row.avgPL)} signed className="text-xs" />
+                          <Money value={row.avgPL} tone={toneOf(row.avgPL)} signed className="text-base" />
                         </td>
                         <td className="px-3 py-2 text-right font-medium">
                           <Money

@@ -107,7 +107,7 @@ export function BalanceCard({
                     <span className={record.type === 'deposit' ? 'text-up' : 'text-down'}>
                       {record.type === 'deposit' ? '入金' : '出金'}
                     </span>
-                    <Money value={record.amount} className="text-sm" />
+                    <Money value={record.amount} className="text-base" />
                     <span className="num text-xs text-muted-foreground">{record.date}</span>
                   </div>
                   <Button

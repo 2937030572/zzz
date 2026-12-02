@@ -39,7 +39,7 @@ import type {
 } from '@/hooks/useTradeBrowser';
 import { DISCIPLINE_TAG_OPTIONS, EMOTION_OPTIONS } from '@/lib/review';
 import { TRADE_LEVELS } from '@/lib/tradeLevel';
-import { fmt, getLevelColor, getCloseReasonText } from '@/lib/format';
+import { getLevelColor, getCloseReasonText } from '@/lib/format';
 import { formatTradeDateTime } from '@/lib/date';
 import { ReviewPreview } from '@/components/TradeReview';
 import { CardHeading, Money, toneOf } from './primitives';
@@ -481,7 +481,7 @@ export function TradeTable(props: Props) {
                           {trade.position}%
                         </TableCell>
                         <TableCell className="num p-2 text-muted-foreground">
-                          {fmt(trade.openAmount)}
+                          <Money value={trade.openAmount} />
                         </TableCell>
                         <TableCell className="p-2">
                           {trade.isClosed ? (
@@ -490,7 +490,7 @@ export function TradeTable(props: Props) {
                                 value={pl}
                                 tone={toneOf(pl)}
                                 signed
-                                className="text-sm font-medium"
+                                className="text-base font-semibold"
                               />
                               {trade.plannedRisk > 0 && (
                                 <span
@@ -572,7 +572,7 @@ export function TradeTable(props: Props) {
                             value={pl}
                             tone={toneOf(pl)}
                             signed
-                            className="text-sm font-medium"
+                            className="text-base font-semibold"
                           />
                         ) : (
                           <span className="rounded-full border border-foreground/30 px-2 py-0.5 text-xs">
@@ -587,7 +587,7 @@ export function TradeTable(props: Props) {
                             : '持有中'}{' '}
                           · {trade.position}%
                         </span>
-                        <span className="num">{fmt(trade.openAmount)}</span>
+                        <Money value={trade.openAmount} />
                       </div>
                     </button>
                     {!trade.isClosed && (

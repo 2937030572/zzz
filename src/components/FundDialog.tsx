@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { FundType } from '@/lib/schema';
 import { todayStr } from '@/lib/date';
+import { Money } from './primitives';
 
 interface Props {
   type: FundType;
@@ -53,7 +54,7 @@ export function FundDialog({ type, open, onOpenChange, balance, onSubmit }: Prop
         <DialogHeader>
           <DialogTitle>{isDeposit ? '入金' : '出金'}</DialogTitle>
           <DialogDescription>
-            当前余额 <span className="num">${balance.toLocaleString('zh-CN')}</span>
+            当前余额 <Money value={balance} />
           </DialogDescription>
         </DialogHeader>
 

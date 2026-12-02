@@ -9,7 +9,7 @@ export type Tone = 'up' | 'down' | 'neutral';
 const toneClass: Record<Tone, string> = {
   up: 'text-up',
   down: 'text-down',
-  neutral: 'text-foreground',
+  neutral: 'text-money',
 };
 
 /** 区块小标题 */
@@ -57,7 +57,7 @@ export function Money({
   className?: string;
 }) {
   return (
-    <span className={cn('num', toneClass[tone], className)}>
+    <span className={cn('num money-value text-base font-semibold', toneClass[tone], className)}>
       {signed ? fmtSigned(value, { decimals }) : fmt(value, { decimals })}
     </span>
   );
@@ -95,12 +95,18 @@ export function Stat({
   tone?: Tone;
   signed?: boolean;
   format?: ValueFormat;
-  hint?: string;
+  hint?: ReactNode;
 }) {
   return (
     <div className="rounded-xl border border-border/80 bg-muted/30 px-3 py-3">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className={cn('num mt-1 text-lg font-medium', toneClass[tone])}>
+      <div
+        className={cn(
+          'num mt-1 text-lg font-semibold',
+          format === 'money' && 'money-value',
+          format === 'money' || tone !== 'neutral' ? toneClass[tone] : 'text-foreground'
+        )}
+      >
         {renderValue(value, format, signed)}
       </div>
       {hint && <div className="num mt-0.5 text-[11px] text-muted-foreground">{hint}</div>}

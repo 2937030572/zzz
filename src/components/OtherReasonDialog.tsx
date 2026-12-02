@@ -44,7 +44,7 @@ export function OtherReasonDialog({ trades }: { trades: Trade[] }) {
                       </span>
                     </div>
                     {trade.isClosed && (
-                      <Money value={pl} tone={toneOf(pl)} signed className="text-sm" />
+                      <Money value={pl} tone={toneOf(pl)} signed className="text-base" />
                     )}
                   </div>
                   <div className="num mt-1 text-xs text-muted-foreground">

@@ -211,8 +211,8 @@ export function PnlCalendar({
                     {data && (
                       <div
                         className={cn(
-                          'num truncate text-[11px] font-medium',
-                          pl > 0 ? 'text-up' : pl < 0 ? 'text-down' : 'text-muted-foreground'
+                          'num money-value truncate text-sm font-semibold',
+                          pl > 0 ? 'text-up' : pl < 0 ? 'text-down' : 'text-money'
                         )}
                       >
                         {fmtSigned(pl, { decimals: Math.abs(pl) >= 100 ? 0 : 2 })}

@@ -44,14 +44,14 @@ export function fmtSigned(value: unknown, opts: { decimals?: number } = {}): str
 /** 根据交易级别返回颜色类 */
 export function getLevelColor(level: string): string {
   switch (level) {
-    case 'A+': return 'text-amber-600 font-semibold';
-    case 'A':  return 'text-emerald-600 font-semibold';
-    case 'A-': return 'text-teal-600 font-semibold';
-    case 'B+': return 'text-sky-600 font-semibold';
-    case 'B':  return 'text-indigo-600 font-semibold';
-    case 'B-': return 'text-violet-600 font-semibold';
-    case 'C':  return 'text-stone-400 font-semibold';
-    default:   return 'text-stone-700 font-semibold';
+    case 'A+': return 'text-amber-300 font-semibold';
+    case 'A':  return 'text-emerald-300 font-semibold';
+    case 'A-': return 'text-teal-300 font-semibold';
+    case 'B+': return 'text-sky-300 font-semibold';
+    case 'B':  return 'text-indigo-300 font-semibold';
+    case 'B-': return 'text-violet-300 font-semibold';
+    case 'C':  return 'text-stone-300 font-semibold';
+    default:   return 'text-muted-foreground font-semibold';
   }
 }
 

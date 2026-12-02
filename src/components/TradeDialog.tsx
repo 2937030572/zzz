@@ -33,6 +33,7 @@ import { formatTradeDateTime, splitDateTimeLocal } from '@/lib/date';
 import { cn } from '@/lib/utils';
 import { ReviewDetail, ReviewEditor } from '@/components/TradeReview';
 import type { useTradeForm } from '@/hooks/useTradeForm';
+import { Money, toneOf } from './primitives';
 
 type Form = ReturnType<typeof useTradeForm>;
 type DialogMode = 'create' | 'edit' | 'view';
@@ -416,7 +417,7 @@ export function TradeDialog({
             <div className="space-y-2">
               <Label htmlFor="trade-open-amount">开仓金额</Label>
               {readOnly ? (
-                <ReadValue value={fmt(openAmount)} />
+                <Money value={openAmount} />
               ) : (
                 <>
                   <Input
@@ -440,9 +441,11 @@ export function TradeDialog({
             <div className="space-y-2">
               <Label htmlFor="trade-planned-risk">计划止损 1R ($)</Label>
               {readOnly ? (
-                <ReadValue
-                  value={Number(values.plannedRisk) > 0 ? fmt(values.plannedRisk) : ''}
-                />
+                Number(values.plannedRisk) > 0 ? (
+                  <Money value={values.plannedRisk} />
+                ) : (
+                  <ReadValue value="" />
+                )
               ) : (
                 <Input
                   id="trade-planned-risk"
@@ -460,7 +463,7 @@ export function TradeDialog({
             <div className="space-y-2">
               <Label htmlFor="trade-fee">手续费 ($)</Label>
               {readOnly ? (
-                <ReadValue value={Number(values.fee) > 0 ? fmt(values.fee) : ''} />
+                Number(values.fee) > 0 ? <Money value={values.fee} /> : <ReadValue value="" />
               ) : (
                 <Input
                   id="trade-fee"
@@ -541,7 +544,7 @@ export function TradeDialog({
                   )}
                 </div>
                 {readOnly ? (
-                  <div className="num text-sm">{fmt(values.profitLoss)}</div>
+                  <Money value={values.profitLoss} tone={toneOf(Number(values.profitLoss) || 0)} />
                 ) : (
                   <Input
                     id="trade-pl"

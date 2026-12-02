@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { Activity } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -41,32 +42,42 @@ function LoginForm() {
   };
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-6">
-      <h1 className="text-lg font-medium">交易笔记</h1>
-      <p className="mt-1 text-sm text-muted-foreground">请输入访问密码</p>
-
-      <form
-        className="mt-6 space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <div className="space-y-2">
-          <Label htmlFor="password">密码</Label>
-          <Input
-            id="password"
-            type="password"
-            autoFocus
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
+    <main className="login-shell mx-auto flex min-h-screen w-full max-w-lg flex-col justify-center px-5 py-10 sm:px-8">
+      <section className="login-panel p-6 sm:p-8">
+        <div className="mb-7 flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-up/30 bg-up/10 text-up">
+            <Activity className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div>
+            <h1 className="text-lg font-semibold tracking-tight">交易笔记</h1>
+            <p className="mt-0.5 text-sm text-muted-foreground">账户与交易管理</p>
+          </div>
         </div>
-        {error && <p className="text-sm text-down">{error}</p>}
-        <Button type="submit" className="w-full" disabled={busy || !password}>
-          进入
-        </Button>
-      </form>
+        <p className="text-sm text-muted-foreground">请输入访问密码以继续</p>
+
+        <form
+          className="mt-5 space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <div className="space-y-2">
+            <Label htmlFor="password">密码</Label>
+            <Input
+              id="password"
+              type="password"
+              autoFocus
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </div>
+          {error && <p className="text-sm text-down">{error}</p>}
+          <Button type="submit" className="w-full" disabled={busy || !password}>
+            进入
+          </Button>
+        </form>
+      </section>
     </main>
   );
 }
