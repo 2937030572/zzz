@@ -17,6 +17,7 @@ export const DEFAULT_ACCOUNT_ID = 1;
 
 export const closeReasonSchema = z.enum(['profit', 'loss', 'other', 'pending']);
 export const fundTypeSchema = z.enum(['deposit', 'withdraw']);
+export const currencySchema = z.enum(['USD', 'CNY']);
 export const volumeTrendSchema = z.enum(['top_divergence', 'bottom_divergence', 'no_trend']);
 export const bollContractionSchema = z.enum(['1h', '2h', '4h_plus']);
 export const bollWidthSchema = z.enum(['converged', 'not_converged']);
@@ -32,6 +33,7 @@ export const patternSchema = z.enum([
 
 export type CloseReason = z.infer<typeof closeReasonSchema>;
 export type FundType = z.infer<typeof fundTypeSchema>;
+export type Currency = z.infer<typeof currencySchema>;
 export type VolumeTrend = z.infer<typeof volumeTrendSchema>;
 export type BollContraction = z.infer<typeof bollContractionSchema>;
 export type BollWidth = z.infer<typeof bollWidthSchema>;
@@ -43,6 +45,7 @@ export type PositionType = number;
 export const accountSchema = z.object({
   id: z.number().int(),
   name: z.string(),
+  currency: currencySchema.default('USD'),
   created_at: z.string().nullable().optional(),
   updated_at: z.string().nullable().optional(),
 });
@@ -71,9 +74,9 @@ export const tradeSchema = z.object({
   disciplineTags: z.array(disciplineTagSchema).default([]),
   /** 情绪状态，空串表示未记录 */
   emotion: z.union([emotionSchema, z.literal('')]).default(''),
-  /** 计划止损风险（1R，USD），0 表示未填写 */
+  /** 计划止损风险（1R，账户币种），0 表示未填写 */
   plannedRisk: z.number().nonnegative().default(0),
-  /** 手续费/资金费（USD），0 表示未填写 */
+  /** 手续费/资金费（账户币种），0 表示未填写 */
   fee: z.number().nonnegative().default(0),
   /** K 线图表或复盘截图链接 */
   chartUrl: z.string().default(''),
@@ -238,6 +241,7 @@ export type CreateFundRecordInput = z.infer<typeof createFundRecordSchema>;
 
 export const createAccountSchema = z.object({
   name: z.string().trim().min(1, '账户名称不能为空').max(50),
+  currency: currencySchema.default('USD'),
 });
 
 export const updateAccountSchema = z.object({

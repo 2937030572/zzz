@@ -1,4 +1,4 @@
-import type { FundRecord, Trade } from './schema';
+import type { Currency, FundRecord, Trade } from './schema';
 import type { RiskGuardConfig } from './quickOptions';
 import {
   DISCIPLINE_TAG_OPTIONS,
@@ -13,6 +13,7 @@ import {
   parseEmotion,
 } from './review';
 import { TRADE_LEVELS, parseStrategyLevel } from './tradeLevel';
+import { fmtSigned } from './format';
 
 export interface SummaryStats {
   tradeCount: number;
@@ -485,7 +486,8 @@ export interface RiskGuardStatus {
 export function evaluateRiskGuard(
   trades: Trade[],
   config: RiskGuardConfig,
-  today: string
+  today: string,
+  currency: Currency = 'USD'
 ): RiskGuardStatus {
   let todayPL = 0;
   let todayCount = 0;
@@ -496,6 +498,7 @@ export function evaluateRiskGuard(
     if (t.isClosed) todayPL += Number(t.profitLoss) || 0;
   }
   todayPL = round2(todayPL);
+  const dailyMaxLoss = config.dailyMaxLossByCurrency?.[currency] ?? config.dailyMaxLoss;
 
   // 计算截至最新一笔的连续亏损数
   const closedSorted = trades
@@ -514,11 +517,11 @@ export function evaluateRiskGuard(
 
   const alerts: RiskGuardAlert[] = [];
   if (config.enabled) {
-    if (config.dailyMaxLoss > 0 && todayPL <= -config.dailyMaxLoss) {
+    if (dailyMaxLoss > 0 && todayPL <= -dailyMaxLoss) {
       alerts.push({
         kind: 'daily_loss',
         title: '今日亏损已达上限',
-        detail: `今日盈亏 $${todayPL.toFixed(2)}（限额 -$${config.dailyMaxLoss.toFixed(2)}），建议停止今日开仓并复盘`,
+        detail: `今日盈亏 ${fmtSigned(todayPL, { currency })}（限额 ${fmtSigned(-dailyMaxLoss, { currency })}），建议停止今日开仓并复盘`,
       });
     }
     if (config.dailyMaxTrades > 0 && todayCount >= config.dailyMaxTrades) {

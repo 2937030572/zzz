@@ -43,6 +43,7 @@ import { getLevelColor, getCloseReasonText } from '@/lib/format';
 import { formatTradeDateTime } from '@/lib/date';
 import { ReviewPreview } from '@/components/TradeReview';
 import { CardHeading, Money, toneOf } from './primitives';
+import { useCurrency } from './CurrencyContext';
 
 interface Props {
   trades: Trade[];
@@ -336,6 +337,7 @@ function TradeFiltersBar({
 }
 
 export function TradeTable(props: Props) {
+  const currency = useCurrency();
   const {
     trades,
     total,
@@ -411,8 +413,8 @@ export function TradeTable(props: Props) {
                     <TableHead className="w-[132px]">策略</TableHead>
                     <TableHead className="w-[138px]">复盘</TableHead>
                     <TableHead className="w-[54px]">仓位</TableHead>
-                    <TableHead className="w-[84px]">开仓金额</TableHead>
-                    <TableHead className="w-[84px]">盈亏</TableHead>
+                    <TableHead className="w-[104px]">金额（{currency}）</TableHead>
+                    <TableHead className="w-[94px]">盈亏（{currency}）</TableHead>
                     <TableHead className="w-[92px]">状态</TableHead>
                     <TableHead className="w-[126px]" />
                   </TableRow>

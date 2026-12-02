@@ -28,10 +28,11 @@ import { POSITION_OPTIONS } from '@/lib/tradeLevel';
 import { NO_DIRECTION } from '@/lib/quickOptions';
 import type { QuickDialogTab } from '@/components/QuickOptionsDialog';
 import type { DisciplineTag, Emotion } from '@/lib/review';
-import { fmt, getLevelColor } from '@/lib/format';
+import { currencySymbol, fmt, getLevelColor } from '@/lib/format';
 import { formatTradeDateTime, splitDateTimeLocal } from '@/lib/date';
 import { cn } from '@/lib/utils';
 import { ReviewDetail, ReviewEditor } from '@/components/TradeReview';
+import { useCurrency } from '@/components/CurrencyContext';
 import type { useTradeForm } from '@/hooks/useTradeForm';
 import { Money, toneOf } from './primitives';
 
@@ -118,6 +119,8 @@ export function TradeDialog({
   onManageQuickOptions,
 }: Props) {
   const { values, set, setGrader, openAmount, rMultiple, level } = form;
+  const currency = useCurrency();
+  const moneySymbol = currencySymbol(currency);
   const readOnly = mode === 'view';
   const isCreate = mode === 'create';
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -415,7 +418,7 @@ export function TradeDialog({
               )}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="trade-open-amount">开仓金额</Label>
+              <Label htmlFor="trade-open-amount">开仓金额（{currency}）</Label>
               {readOnly ? (
                 <Money value={openAmount} />
               ) : (
@@ -426,7 +429,7 @@ export function TradeDialog({
                     inputMode="decimal"
                     min="0"
                     step="0.01"
-                    placeholder={fmt(form.suggestedOpenAmount)}
+                    placeholder={fmt(form.suggestedOpenAmount, { currency })}
                     value={values.openAmount}
                     onChange={(e) => set('openAmount', e.target.value)}
                     className="num"
@@ -439,7 +442,7 @@ export function TradeDialog({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-2">
-              <Label htmlFor="trade-planned-risk">计划止损 1R ($)</Label>
+              <Label htmlFor="trade-planned-risk">计划止损 1R（{currency}）</Label>
               {readOnly ? (
                 Number(values.plannedRisk) > 0 ? (
                   <Money value={values.plannedRisk} />
@@ -453,7 +456,7 @@ export function TradeDialog({
                   inputMode="decimal"
                   min="0"
                   step="0.01"
-                  placeholder="可选，如 20"
+                  placeholder={`可选，如 ${moneySymbol}20`}
                   value={values.plannedRisk}
                   onChange={(e) => set('plannedRisk', e.target.value)}
                   className="num"
@@ -461,7 +464,7 @@ export function TradeDialog({
               )}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="trade-fee">手续费 ($)</Label>
+              <Label htmlFor="trade-fee">手续费（{currency}）</Label>
               {readOnly ? (
                 Number(values.fee) > 0 ? <Money value={values.fee} /> : <ReadValue value="" />
               ) : (
@@ -471,7 +474,7 @@ export function TradeDialog({
                   inputMode="decimal"
                   min="0"
                   step="0.01"
-                  placeholder="可选，用于成本统计"
+                  placeholder={`可选，如 ${moneySymbol}1.50`}
                   value={values.fee}
                   onChange={(e) => set('fee', e.target.value)}
                   className="num"
@@ -526,7 +529,7 @@ export function TradeDialog({
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <Label htmlFor="trade-pl">盈亏金额</Label>
+                  <Label htmlFor="trade-pl">盈亏金额（{currency}）</Label>
                   {rMultiple !== null && (
                     <span
                       className={cn(

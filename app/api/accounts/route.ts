@@ -31,7 +31,7 @@ export async function POST(request: Request) {
     const sb = getSupabase();
     const { data: account, error } = await sb
       .from('accounts')
-      .insert({ name: parsed.data.name })
+      .insert({ name: parsed.data.name, currency: parsed.data.currency })
       .select()
       .single();
 

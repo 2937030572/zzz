@@ -27,6 +27,7 @@ import {
   type QuickOptionsData,
 } from '@/lib/quickOptions';
 import type { SaveQuickOptionsResult } from '@/hooks/useQuickOptions';
+import { useCurrency } from './CurrencyContext';
 
 export type QuickDialogTab = QuickKind | 'riskGuard';
 
@@ -64,6 +65,7 @@ export function QuickOptionsDialog({
   initialTab = 'symbols',
   onSave,
 }: Props) {
+  const currency = useCurrency();
   const [tab, setTab] = useState<QuickDialogTab>(initialTab);
   const [draft, setDraft] = useState<QuickOptionsData>(() => ({
     symbols: [...data.symbols],
@@ -293,7 +295,7 @@ export function QuickOptionsDialog({
               <div className="space-y-3 rounded-lg border border-border p-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="rg-loss" className="text-xs">
-                    单日最大亏损限额（USD，0 表示不限制）
+                    单日最大亏损限额（{currency}，0 表示不限制）
                   </Label>
                   <Input
                     id="rg-loss"
@@ -301,14 +303,21 @@ export function QuickOptionsDialog({
                     min="0"
                     step="1"
                     className="num h-8"
-                    value={draft.riskGuard.dailyMaxLoss || ''}
+                    value={draft.riskGuard.dailyMaxLossByCurrency?.[currency] ?? (currency === 'USD' ? draft.riskGuard.dailyMaxLoss || '' : '')}
                     placeholder="例如 50"
                     onChange={(e) =>
                       setDraft((prev) => ({
                         ...prev,
                         riskGuard: {
                           ...prev.riskGuard,
-                          dailyMaxLoss: Math.max(0, Number(e.target.value) || 0),
+                          dailyMaxLossByCurrency: {
+                            USD: prev.riskGuard.dailyMaxLossByCurrency?.USD ?? prev.riskGuard.dailyMaxLoss,
+                            CNY: prev.riskGuard.dailyMaxLossByCurrency?.CNY ?? 0,
+                            [currency]: Math.max(0, Number(e.target.value) || 0),
+                          },
+                          dailyMaxLoss: currency === 'USD'
+                            ? Math.max(0, Number(e.target.value) || 0)
+                            : prev.riskGuard.dailyMaxLoss,
                         },
                       }))
                     }

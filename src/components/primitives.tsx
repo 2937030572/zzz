@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { fmt, fmtSigned } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { useCurrency } from './CurrencyContext';
 
 export type Tone = 'up' | 'down' | 'neutral';
 
@@ -56,9 +57,10 @@ export function Money({
   decimals?: number;
   className?: string;
 }) {
+  const currency = useCurrency();
   return (
     <span className={cn('num money-value text-base font-semibold', toneClass[tone], className)}>
-      {signed ? fmtSigned(value, { decimals }) : fmt(value, { decimals })}
+      {signed ? fmtSigned(value, { decimals, currency }) : fmt(value, { decimals, currency })}
     </span>
   );
 }
@@ -67,7 +69,7 @@ export function Money({
  *  percent1 为一位小数百分比（回撤），ratio 为一位小数比值（盈亏比），text 原样输出 */
 export type ValueFormat = 'money' | 'int' | 'percent' | 'percent1' | 'ratio' | 'text';
 
-function renderValue(value: unknown, format: ValueFormat, signed: boolean): string {
+function renderValue(value: unknown, format: ValueFormat, signed: boolean, currency: ReturnType<typeof useCurrency>): string {
   if (format === 'text') return String(value ?? '-');
   const n = Number(value);
   if (!Number.isFinite(n)) return '-';
@@ -78,7 +80,7 @@ function renderValue(value: unknown, format: ValueFormat, signed: boolean): stri
   }
   if (format === 'percent1') return `${n.toFixed(1)}%`;
   if (format === 'ratio') return n.toFixed(1); // 盈亏比：保留一位小数
-  return signed ? fmtSigned(value) : fmt(value);
+  return signed ? fmtSigned(value, { currency }) : fmt(value, { currency });
 }
 
 /** 统计小格：标签 + 数值 + 可选副标题 */
@@ -97,6 +99,7 @@ export function Stat({
   format?: ValueFormat;
   hint?: ReactNode;
 }) {
+  const currency = useCurrency();
   return (
     <div className="rounded-xl border border-border/80 bg-muted/30 px-3 py-3">
       <div className="text-xs text-muted-foreground">{label}</div>
@@ -107,7 +110,7 @@ export function Stat({
           format === 'money' || tone !== 'neutral' ? toneClass[tone] : 'text-foreground'
         )}
       >
-        {renderValue(value, format, signed)}
+        {renderValue(value, format, signed, currency)}
       </div>
       {hint && <div className="num mt-0.5 text-[11px] text-muted-foreground">{hint}</div>}
     </div>

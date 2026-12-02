@@ -1,3 +1,5 @@
+import type { Currency } from './schema';
+
 /** 数字格式化：复用 Intl.NumberFormat 实例，避免每次调用重建 */
 
 const formatterCache = new Map<string, Intl.NumberFormat>();
@@ -18,27 +20,31 @@ function getFormatter(decimals: number): Intl.NumberFormat {
 /** 安全格式化为货币字符串，任何非数字返回 '-' */
 export function fmt(
   value: unknown,
-  opts: { prefix?: string; decimals?: number } = {}
+  opts: { prefix?: string; decimals?: number; currency?: Currency } = {}
 ): string {
   const n = Number(value);
   if (!Number.isFinite(n)) return '-';
-  const { prefix = '$', decimals = 2 } = opts;
+  const { prefix = currencySymbol(opts.currency ?? 'USD'), decimals = 2 } = opts;
   return `${prefix}${getFormatter(decimals).format(n)}`;
 }
 
 /** recharts tick 格式化（不带小数） */
-export function fmtTick(value: unknown): string {
+export function fmtTick(value: unknown, currency: Currency = 'USD'): string {
   const n = Number(value);
   if (!Number.isFinite(n)) return '';
-  return `$${getFormatter(0).format(n)}`;
+  return `${currencySymbol(currency)}${getFormatter(0).format(n)}`;
 }
 
 /** 带正负号的金额，用于盈亏展示 */
-export function fmtSigned(value: unknown, opts: { decimals?: number } = {}): string {
+export function fmtSigned(value: unknown, opts: { decimals?: number; currency?: Currency } = {}): string {
   const n = Number(value);
   if (!Number.isFinite(n)) return '-';
   const body = getFormatter(opts.decimals ?? 2).format(Math.abs(n));
-  return `${n >= 0 ? '+' : '-'}$${body}`;
+  return `${n >= 0 ? '+' : '-'}${currencySymbol(opts.currency ?? 'USD')}${body}`;
+}
+
+export function currencySymbol(currency: Currency): string {
+  return currency === 'CNY' ? '¥' : '$';
 }
 
 /** 根据交易级别返回颜色类 */

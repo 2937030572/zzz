@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import type { FundType } from '@/lib/schema';
+import type { Currency, FundType } from '@/lib/schema';
 import { todayStr } from '@/lib/date';
 import { Money } from './primitives';
 
@@ -21,10 +21,11 @@ interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   balance: number;
+  currency: Currency;
   onSubmit: (type: FundType, amount: number, date: string) => Promise<void>;
 }
 
-export function FundDialog({ type, open, onOpenChange, balance, onSubmit }: Props) {
+export function FundDialog({ type, open, onOpenChange, balance, currency, onSubmit }: Props) {
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(todayStr());
   const [busy, setBusy] = useState(false);
@@ -60,7 +61,7 @@ export function FundDialog({ type, open, onOpenChange, balance, onSubmit }: Prop
 
         <div className="space-y-4 py-2">
           <div className="space-y-2">
-            <Label htmlFor="fund-amount">金额</Label>
+            <Label htmlFor="fund-amount">金额（{currency}）</Label>
             <Input
               id="fund-amount"
               type="number"

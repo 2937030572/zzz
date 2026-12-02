@@ -4,20 +4,21 @@ import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import type { Account, FundRecord, FundType } from '@/lib/schema';
+import type { Account, Currency, FundRecord, FundType } from '@/lib/schema';
 import { AccountManager } from './AccountManager';
 import { FundDialog } from './FundDialog';
 import { CardHeading, Money, SectionLabel } from './primitives';
 
 interface Props {
   balance: number;
+  currency: Currency;
   totalDeposit: number;
   totalWithdraw: number;
   fundRecords: FundRecord[];
   accounts: Account[];
   currentAccountId: number;
   onSelectAccount: (id: number) => void;
-  onCreateAccount: (name: string) => Promise<void>;
+  onCreateAccount: (name: string, currency: Currency) => Promise<void>;
   onUpdateAccount: (id: number, name: string) => Promise<void>;
   onDeleteAccount: (id: number) => Promise<void>;
   onSubmitFund: (type: FundType, amount: number, date: string) => Promise<void>;
@@ -26,6 +27,7 @@ interface Props {
 
 export function BalanceCard({
   balance,
+  currency,
   totalDeposit,
   totalWithdraw,
   fundRecords,
@@ -63,7 +65,7 @@ export function BalanceCard({
             <SectionLabel>当前余额</SectionLabel>
             <div className="mt-1 flex items-baseline gap-2">
               <Money value={balance} className="text-4xl font-medium tracking-tight" />
-              <span className="text-sm text-muted-foreground">USD</span>
+              <span className="text-sm text-muted-foreground">{currency}</span>
             </div>
           </div>
           <div className="flex gap-2">
@@ -135,6 +137,7 @@ export function BalanceCard({
         open={fundType !== null}
         onOpenChange={(open) => !open && setFundType(null)}
         balance={balance}
+        currency={currency}
         onSubmit={onSubmitFund}
       />
     </Card>

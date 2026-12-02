@@ -13,6 +13,7 @@ import {
   type CreateTradeInput,
   type UpdateTradeInput,
   type CreateFundRecordInput,
+  type Currency,
 } from './schema';
 
 const API_BASE = '/api';
@@ -96,6 +97,10 @@ const preferencesRes = z.object({
     .object({
       enabled: z.boolean().default(false),
       dailyMaxLoss: z.number().default(0),
+      dailyMaxLossByCurrency: z.object({
+        USD: z.number().default(0),
+        CNY: z.number().default(0),
+      }).default({ USD: 0, CNY: 0 }),
       dailyMaxTrades: z.number().default(0),
       maxLossStreak: z.number().default(3),
     })
@@ -109,7 +114,7 @@ const fundPlanSchema = z.object({
   allocations: z.array(z.object({ id: z.string(), name: z.string(), percent: z.number(), amount: z.number().optional() })),
   edit_count: z.number(), confirmed: z.boolean(), rollover: z.unknown().nullable(), weekly_checkin: z.record(z.boolean()).default({}), updated_at: z.string(),
 });
-const fundPlanGetRes = z.object({ plan: fundPlanSchema.nullable(), monthlyLossUsd: z.number() });
+const fundPlanGetRes = z.object({ plan: fundPlanSchema.nullable(), accountNetLoss: z.number() });
 const fundPlanRes = z.object({ plan: fundPlanSchema.nullable() });
 const exchangeRateRes = z.object({ rate: z.number().positive(), base: z.string(), quote: z.string(), updatedAt: z.string().nullable() });
 
@@ -118,8 +123,8 @@ const exchangeRateRes = z.object({ rate: z.number().positive(), base: z.string()
 export const api = {
   accounts: {
     getAll: () => request('/accounts', undefined, accountsRes),
-    create: (name: string) =>
-      request('/accounts', { method: 'POST', body: JSON.stringify({ name }) }, z.object({ account: accountSchema })),
+    create: (name: string, currency: Currency = 'USD') =>
+      request('/accounts', { method: 'POST', body: JSON.stringify({ name, currency }) }, z.object({ account: accountSchema })),
     update: (id: number, name: string) =>
       request('/accounts', { method: 'PUT', body: JSON.stringify({ id, name }) }, z.object({ account: accountSchema })),
     delete: (id: number) =>
@@ -181,13 +186,11 @@ export const api = {
   },
 
   fundPlans: {
-    get: (month: string, accountId: number) => request(`/fund-plans?month=${encodeURIComponent(month)}&accountId=${accountId}`, undefined, fundPlanGetRes),
-    save: (data: { month: string; totalAssets: number; investmentPercent: number; allocations: { id: string; name: string; percent: number }[] }) =>
+    get: (accountId: number) => request(`/fund-plans?accountId=${accountId}`, { cache: 'no-store' }, fundPlanGetRes),
+    save: (data: { totalAssets: number; investmentPercent: number; allocations: { id: string; name: string; percent: number }[] }) =>
       request('/fund-plans', { method: 'PUT', body: JSON.stringify(data) }, fundPlanRes),
-    confirm: (month: string) => request('/fund-plans', { method: 'POST', body: JSON.stringify({ action: 'confirm', month }) }, fundPlanRes),
-    setWeeklyCheckin: (month: string, week: string, checked: boolean) => request('/fund-plans', { method: 'POST', body: JSON.stringify({ action: 'weekly-checkin', month, week, checked }) }, fundPlanRes),
-    rollover: (data: { month: string; amount: number; allocationId: string; allocationName: string }) =>
-      request('/fund-plans', { method: 'POST', body: JSON.stringify({ action: 'rollover', rollover: data }) }, z.object({ success: z.boolean(), appliedToMonth: z.string() })),
+    setWeeklyCheckin: (week: string, checked: boolean) =>
+      request('/fund-plans', { method: 'POST', body: JSON.stringify({ action: 'weekly-checkin', week, checked }) }, fundPlanRes),
   },
   exchangeRate: {
     usdCny: () => request('/exchange-rate', undefined, exchangeRateRes),

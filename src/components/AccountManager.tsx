@@ -19,14 +19,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import type { Account } from '@/lib/schema';
+import type { Account, Currency } from '@/lib/schema';
 import { DEFAULT_ACCOUNT_ID } from '@/lib/schema';
 
 interface Props {
   accounts: Account[];
   currentAccountId: number;
   onSelect: (id: number) => void;
-  onCreate: (name: string) => Promise<void>;
+  onCreate: (name: string, currency: Currency) => Promise<void>;
   onUpdate: (id: number, name: string) => Promise<void>;
   onDelete: (id: number) => Promise<void>;
 }
@@ -41,6 +41,7 @@ export function AccountManager({
 }: Props) {
   const [open, setOpen] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newCurrency, setNewCurrency] = useState<Currency>('USD');
   const [editing, setEditing] = useState<Account | null>(null);
   const [editName, setEditName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -68,6 +69,7 @@ export function AccountManager({
           {accounts.map((a) => (
             <SelectItem key={a.id} value={String(a.id)}>
               {a.name}
+              <span className="ml-1 text-xs text-muted-foreground">({a.currency})</span>
               {a.id === DEFAULT_ACCOUNT_ID && (
                 <span className="ml-1 text-xs text-muted-foreground">默认</span>
               )}
@@ -85,7 +87,9 @@ export function AccountManager({
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>账户管理</DialogTitle>
-            <DialogDescription>创建、重命名或删除账户。删除账户会一并清除其全部记录。</DialogDescription>
+            <DialogDescription>
+              新建账户时可选择 USD 或 CNY；删除账户会一并清除其全部记录。
+            </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
@@ -97,19 +101,28 @@ export function AccountManager({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && newName.trim()) {
                     void run(async () => {
-                      await onCreate(newName);
+                      await onCreate(newName, newCurrency);
                     }).then((ok) => {
                       if (ok) setNewName('');
                     });
                   }
                 }}
               />
+              <Select value={newCurrency} onValueChange={(value) => setNewCurrency(value as Currency)}>
+                <SelectTrigger className="w-[92px] shrink-0" aria-label="新账户币种">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="USD">USD $</SelectItem>
+                  <SelectItem value="CNY">CNY ¥</SelectItem>
+                </SelectContent>
+              </Select>
               <Button
                 variant="secondary"
                 disabled={busy || !newName.trim()}
                 onClick={() =>
                   void run(async () => {
-                    await onCreate(newName);
+                    await onCreate(newName, newCurrency);
                   }).then((ok) => {
                     if (ok) setNewName('');
                   })
@@ -175,6 +188,7 @@ export function AccountManager({
                     <>
                       <span className="truncate text-sm">
                         {account.name}
+                        <span className="ml-1 text-xs text-money">{account.currency}</span>
                         {account.id === DEFAULT_ACCOUNT_ID && (
                           <span className="ml-1 text-xs text-muted-foreground">默认</span>
                         )}

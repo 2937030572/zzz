@@ -12,6 +12,7 @@ import {
 } from 'recharts';
 import { fmt, fmtSigned, fmtTick } from '@/lib/format';
 import type { ChartData } from '@/hooks/useTradeStats';
+import { useCurrency } from './CurrencyContext';
 
 export type EquityChartMode = 'pnl' | 'balance';
 
@@ -26,6 +27,7 @@ export default function EquityLineChart({
   points: ChartData['points'];
   mode?: EquityChartMode;
 }) {
+  const currency = useCurrency();
   const isPnl = mode === 'pnl';
   const dataKey = isPnl ? 'cumulativePL' : 'balance';
   const seriesName = isPnl ? '累计交易盈亏' : '账户余额';
@@ -46,7 +48,7 @@ export default function EquityLineChart({
             tick={{ fill: 'currentColor', fontSize: 12 }}
             tickLine={false}
             axisLine={false}
-            tickFormatter={fmtTick}
+            tickFormatter={(value: unknown) => fmtTick(value, currency)}
             width={64}
           />
           {isPnl && <ReferenceLine y={0} stroke="currentColor" strokeDasharray="4 4" opacity={0.35} />}
@@ -60,9 +62,9 @@ export default function EquityLineChart({
             }}
             labelFormatter={(_label, payload) => {
               const p = payload?.[0]?.payload as ChartData['points'][number] | undefined;
-              return p ? `${p.fullDate}（当日 ${fmtSigned(p.dailyPL)}）` : '';
+              return p ? `${p.fullDate}（当日 ${fmtSigned(p.dailyPL, { currency })}）` : '';
             }}
-            formatter={(value: unknown) => [isPnl ? fmtSigned(value) : fmt(value), seriesName]}
+            formatter={(value: unknown) => [isPnl ? fmtSigned(value, { currency }) : fmt(value, { currency }), seriesName]}
           />
           <Line
             type="monotone"

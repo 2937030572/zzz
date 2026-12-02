@@ -28,8 +28,10 @@ export type QuickKind = 'symbols' | 'directions' | 'strategies';
 
 export interface RiskGuardConfig {
   enabled: boolean;
-  /** 单日最大亏损金额（USD，正数；0 表示不限制） */
+  /** 兼容旧配置；当前使用 dailyMaxLossByCurrency 按币种读取 */
   dailyMaxLoss: number;
+  /** 各账户币种的单日最大亏损额，0 表示不限制 */
+  dailyMaxLossByCurrency?: { USD: number; CNY: number };
   /** 单日最多交易笔数（整数；0 表示不限制） */
   dailyMaxTrades: number;
   /** 触发提醒的连续亏损笔数（整数；0 表示不限制） */
@@ -47,6 +49,7 @@ export function defaultRiskGuard(): RiskGuardConfig {
   return {
     enabled: false,
     dailyMaxLoss: 0,
+    dailyMaxLossByCurrency: { USD: 0, CNY: 0 },
     dailyMaxTrades: 0,
     maxLossStreak: 3,
   };
@@ -149,9 +152,21 @@ export function normalizeRiskGuard(input: unknown): RiskGuardConfig {
   const fallback = defaultRiskGuard();
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fallback;
   const obj = input as Record<string, unknown>;
+  const byCurrency =
+    obj.dailyMaxLossByCurrency && typeof obj.dailyMaxLossByCurrency === 'object'
+      ? obj.dailyMaxLossByCurrency as Record<string, unknown>
+      : {};
+  const usdLimit = clampNonNeg(
+    byCurrency.USD,
+    1_000_000_000,
+    false,
+    clampNonNeg(obj.dailyMaxLoss, 1_000_000_000, false, fallback.dailyMaxLoss)
+  );
+  const cnyLimit = clampNonNeg(byCurrency.CNY, 1_000_000_000, false, 0);
   return {
     enabled: Boolean(obj.enabled),
-    dailyMaxLoss: clampNonNeg(obj.dailyMaxLoss, 1_000_000_000, false, fallback.dailyMaxLoss),
+    dailyMaxLoss: usdLimit,
+    dailyMaxLossByCurrency: { USD: usdLimit, CNY: cnyLimit },
     dailyMaxTrades: clampNonNeg(obj.dailyMaxTrades, 500, true, fallback.dailyMaxTrades),
     maxLossStreak: clampNonNeg(obj.maxLossStreak, 100, true, fallback.maxLossStreak),
   };
@@ -199,6 +214,10 @@ export const riskGuardSchema = z
   .object({
     enabled: z.boolean().default(false),
     dailyMaxLoss: z.coerce.number().min(0).default(0),
+    dailyMaxLossByCurrency: z.object({
+      USD: z.coerce.number().min(0).default(0),
+      CNY: z.coerce.number().min(0).default(0),
+    }).optional(),
     dailyMaxTrades: z.coerce.number().int().min(0).default(0),
     maxLossStreak: z.coerce.number().int().min(0).default(3),
   })

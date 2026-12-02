@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Toaster, toast } from 'sonner';
 import { api } from '@/lib/api';
-import type { Account, FundType, Trade } from '@/lib/schema';
+import type { Account, Currency, FundType, Trade } from '@/lib/schema';
 import { DEFAULT_ACCOUNT_ID } from '@/lib/schema';
 import { useTradingData } from '@/hooks/useTradingData';
 import { useTradeBrowser, type TradeFilters } from '@/hooks/useTradeBrowser';
@@ -28,6 +28,7 @@ import { disciplineLabel, emotionLabel, executionLabel } from '@/lib/review';
 import { buildMarkdownReviewReport, buildTradesCsv } from '@/lib/exportReport';
 import { daysAgoStr, todayStr } from '@/lib/date';
 import { BalanceCard } from '@/components/BalanceCard';
+import { CurrencyProvider } from '@/components/CurrencyContext';
 import { FundPlanCard } from '@/components/FundPlanCard';
 import { EquityChart } from '@/components/EquityChart';
 import { ImportDialog } from '@/components/ImportDialog';
@@ -70,19 +71,25 @@ export default function TradingApp() {
   const [quickOpen, setQuickOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [tradeRevision, setTradeRevision] = useState(0);
   const tableSectionRef = useRef<HTMLDivElement>(null);
 
   const { currentAccountId, loadData, refreshAccounts } = data;
+  const accounts: Account[] = data.accounts;
+  const currentAccount = accounts.find((account) => account.id === currentAccountId);
+  const currentAccountName = currentAccount?.name ?? `账户 ${currentAccountId}`;
+  const currentCurrency: Currency = currentAccount?.currency ?? 'USD';
   const browser = useTradeBrowser(currentAccountId);
 
   const today = todayStr();
   const riskGuardStatus = useMemo(
-    () => evaluateRiskGuard(data.trades, quick.riskGuard, today),
-    [data.trades, quick.riskGuard, today]
+    () => evaluateRiskGuard(data.trades, quick.riskGuard, today, currentCurrency),
+    [data.trades, quick.riskGuard, today, currentCurrency]
   );
 
   /** 页面刷新同时更新统计数据与当前筛选页，避免两处内容不同步。 */
   const refresh = useCallback(async () => {
+    setTradeRevision((revision) => revision + 1);
     await Promise.all([loadData(currentAccountId, true), browser.refresh()]);
   }, [browser, currentAccountId, loadData]);
 
@@ -118,10 +125,10 @@ export default function TradingApp() {
 
   // ── 账户 ──────────────────────────────────────────────────────────────────
 
-  const handleCreateAccount = async (name: string) => {
+  const handleCreateAccount = async (name: string, currency: Currency) => {
     await run(async () => {
       try {
-        const res = await api.accounts.create(name);
+        const res = await api.accounts.create(name, currency);
         await refreshAccounts();
         data.setCurrentAccountId(res.account.id);
         toast.success('账户已创建');
@@ -237,11 +244,13 @@ export default function TradingApp() {
             form.buildPayload('edit', currentAccountId)
           );
           data.applyTradeSaved(res.trade, res.balance);
+          setTradeRevision((revision) => revision + 1);
           await browser.refresh();
           toast.success('交易已更新');
         } else {
           const res = await api.trades.create(form.buildPayload('create', currentAccountId));
           data.applyTradeSaved(res.trade, res.balance);
+          setTradeRevision((revision) => revision + 1);
           await browser.refresh();
           toast.success('交易已记录');
         }
@@ -259,6 +268,7 @@ export default function TradingApp() {
       try {
         const res = await api.trades.delete(id, currentAccountId);
         data.applyTradeDeleted(id, res.balance);
+        setTradeRevision((revision) => revision + 1);
         await browser.refresh();
         toast.success('交易已删除');
       } catch (error) {
@@ -305,10 +315,6 @@ export default function TradingApp() {
 
   // ── 导出 ──────────────────────────────────────────────────────────────────
 
-  const accounts: Account[] = data.accounts;
-  const currentAccountName =
-    accounts.find((a) => a.id === currentAccountId)?.name ?? `账户 ${currentAccountId}`;
-
   const handleCopyMarkdownReport = async () => {
     const md = buildMarkdownReviewReport({
       accountName: currentAccountName,
@@ -319,6 +325,7 @@ export default function TradingApp() {
       tradingDrawdown: stats.tradingDrawdown,
       attribution: stats.attribution,
       trades: stats.filteredTrades,
+      currency: currentCurrency,
     });
     setExportOpen(false);
     try {
@@ -331,7 +338,7 @@ export default function TradingApp() {
   };
 
   const handleExportCsv = () => {
-    const csv = buildTradesCsv(stats.filteredTrades);
+    const csv = buildTradesCsv(stats.filteredTrades, currentCurrency);
     setExportOpen(false);
     downloadBlob(csv, 'text/csv;charset=utf-8', `交易笔记_${todayStr()}.csv`);
   };
@@ -340,6 +347,7 @@ export default function TradingApp() {
     const payload = {
       exportedAt: new Date().toISOString(),
       accountId: currentAccountId,
+      currency: currentCurrency,
       balance: data.balance,
       totalDeposit: stats.totalDeposit,
       totalWithdraw: stats.totalWithdraw,
@@ -378,6 +386,7 @@ export default function TradingApp() {
   };
 
   return (
+    <CurrencyProvider currency={currentCurrency}>
     <main className="app-shell w-full min-w-0 px-3 py-4 sm:px-5 sm:py-6 lg:px-8 lg:py-8 2xl:px-12">
       <Toaster position="top-center" richColors closeButton />
       <header className="app-header mb-6 flex flex-wrap items-end justify-between gap-4 px-5 py-5 sm:px-6">
@@ -493,9 +502,10 @@ export default function TradingApp() {
         </div>
       ) : (
         <div className="space-y-5">
-          <FundPlanCard accountId={currentAccountId} />
+          <FundPlanCard accountId={currentAccountId} currency={currentCurrency} tradeRevision={tradeRevision} />
           <BalanceCard
             balance={data.balance}
+            currency={currentCurrency}
             totalDeposit={stats.totalDeposit}
             totalWithdraw={stats.totalWithdraw}
             fundRecords={data.fundRecords}
@@ -615,5 +625,6 @@ export default function TradingApp() {
         />
       )}
     </main>
+    </CurrencyProvider>
   );
 }

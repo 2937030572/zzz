@@ -10,6 +10,7 @@ import { todayStr } from '@/lib/date';
 import { fmtSigned } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { CardHeading, Money, toneOf } from './primitives';
+import { useCurrency } from './CurrencyContext';
 
 interface Props {
   dailyPnlMap: Record<string, DailyPnl>;
@@ -31,6 +32,7 @@ export function PnlCalendar({
   onSelectDay,
 }: Props) {
   const today = todayStr();
+  const currency = useCurrency();
   const [open, setOpen] = useState(false);
   const [cursor, setCursor] = useState(() => {
     const [y, m] = today.split('-').map(Number);
@@ -83,7 +85,7 @@ export function PnlCalendar({
 
   const hintText =
     monthSummary.tradingDays > 0
-      ? `${monthPrefix} · 交易 ${monthSummary.tradingDays} 天（${monthSummary.winDays} 赚 / ${monthSummary.lossDays} 亏）· 月度 ${fmtSigned(monthSummary.totalPL)}`
+      ? `${monthPrefix} · 交易 ${monthSummary.tradingDays} 天（${monthSummary.winDays} 赚 / ${monthSummary.lossDays} 亏）· 月度 ${fmtSigned(monthSummary.totalPL, { currency })}`
       : `${monthPrefix} · 本月暂无已平仓记录`;
 
   return (
@@ -181,7 +183,7 @@ export function PnlCalendar({
                     onClick={() => data && onSelectDay(date)}
                     title={
                       data
-                        ? `${date}：${data.count} 笔，盈亏 ${fmtSigned(pl)}（点击筛选当日）`
+                        ? `${date}：${data.count} 笔，盈亏 ${fmtSigned(pl, { currency })}（点击筛选当日）`
                         : `${date} 无已平仓交易`
                     }
                     className={cn(
@@ -215,7 +217,7 @@ export function PnlCalendar({
                           pl > 0 ? 'text-up' : pl < 0 ? 'text-down' : 'text-money'
                         )}
                       >
-                        {fmtSigned(pl, { decimals: Math.abs(pl) >= 100 ? 0 : 2 })}
+                        {fmtSigned(pl, { decimals: Math.abs(pl) >= 100 ? 0 : 2, currency })}
                       </div>
                     )}
                   </button>
